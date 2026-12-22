@@ -1,0 +1,50 @@
+# Potluck protocol
+
+A **relay** (`server.mjs`) hosts rooms and serves the web app. The **CLI** (`public/potluck.mjs`) runs on each person's
+computer: it packs up what they and their agent were doing and sends it to teammates, whose own agents read it.
+No agent is ever run on someone else's behalf, and no provider login leaves anyone's computer.
+
+Node >= 22, built-ins only. JSON bodies. `Authorization: Bearer <token>`. Errors are non-2xx with `{ error }`.
+
+```
+Room    { code, name, goal, repo }
+Member  { id, name, handle, seat: 0-7, online, linked, agent: "claude"|"codex"|"gemini"|"copilot"|"cursor"|"other"|"",
+          working, outOfUsage, git: { branch, commit, ahead, changed: [path] } | null, seenAt }
+Message { id, ts, from: memberId|null, kind: "chat"|"system", via: "web"|"agent", text }
+Handoff { id: 1,2…, ts, from, title, agent, branch, commit, auto, size, files: [{ name, size }],
+          to: [{ member, part, status: "waiting"|"picked"|"done", ts }] }
+Packet  { body: markdown, files: [{ name, data: base64 }] }
+```
+`online`: a browser tab or agent session is open. `linked`: a computer is connected. `working`: an agent session
+(the CLI's MCP server) is open right now. `auto`: built from the session log rather than written by a person or agent.
+
+| Call | Auth | Body → response |
+|---|---|---|
+| `POST /api/rooms` | – | `{ name, goal?, repo?, memberName, agent? }` → `{ code, token, memberId }` |
+| `GET /api/rooms/:code` | – | → `{ name, goal, members: [name] }` |
+| `POST /api/rooms/:code/join` | – | `{ memberName, agent? }` → `{ code, token, memberId }` |
+| `POST /api/pair` | web | → `{ pair, expiresAt }` single use, 15 min |
+| `POST /api/link` | – | `{ pair }` → `{ token, memberId, handle, roomName }`; replaces the previous computer |
+| `DELETE /api/link` | web | disconnects your computer |
+| `PATCH /api/room` | any | `{ name?, goal?, repo? }` → Room |
+| `PATCH /api/me` | any | `{ agent?, outOfUsage?, git? }` → Member |
+| `POST /api/pack` | web | asks your own computer to pack up its last session → `{ id }` |
+| `POST /api/pack/:id` | your computer | `{ title, body, files, warnings, agent, branch, commit }` or `{ error }` |
+| `POST /api/messages` | any | `{ text }` → Message |
+| `POST /api/handoffs` | any | `{ title, body, files?, to: [{ member: id or handle, part? }], agent?, branch?, commit?, auto? }` → Handoff |
+| `GET /api/handoffs/:id` | any | → `{ handoff, packet }` |
+| `POST /api/handoffs/:id/status` | recipient | `{ status: "picked"|"done" }` → Handoff |
+| `DELETE /api/handoffs/:id` | sender | removes it and its files |
+| `GET /api/events` | any | SSE; `?agent=1` marks an agent session |
+
+`agent` decides which island someone lives on. An agent session sets it when it starts.
+
+The lifeboat: `POST /api/pack` sends `{ type: "pack", id }` to your agent session. Its answer goes only to your own browser
+tabs as `{ type: "packed", id, draft }`, is not stored, and reaches the team only if you then send it as a handoff. A computer
+refuses unless it was connected with `--lifeboat`.
+
+Limits: 8 people per room, 12 MB per handoff, 100 MB per room. Everyone in a room can open every handoff.
+
+Events: first `{ type: "snapshot", you, room, members, messages, handoffs }`, then `room`, `member`, `message`,
+`handoff` (each carrying the object under the same key) and `handoff-deleted { id }`. Lines starting `:` are heartbeats
+every 15 s. Read the stream with `fetch`, not `EventSource`, so the token stays in a header.

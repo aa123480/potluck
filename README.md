@@ -1,0 +1,74 @@
+# Potluck
+
+Hand your AI agent's context to a teammate's agent, even after your own usage has run out.
+
+When one person's Claude or Codex hits its limit mid-hackathon, Potluck packs up what they were doing and gives each
+teammate the part they should finish. Everyone keeps their own account and their own agent.
+
+![Three islands with ships carrying context between them](docs/islands.png)
+
+- **No tokens to hand over.** Potluck reads the session log on your disk, so it works at zero usage.
+- **An island for each AI.** Claude, ChatGPT, Gemini and Copilot users each live on their own island. Context for a
+  neighbour is carried to the post; context for another AI goes by ship.
+- **Lifeboat.** When your AI hits its limit, Potluck notices and offers to pack up your session from the web page. You
+  read and edit it, then send it.
+
+Reading a handoff does use the receiver's tokens, like any other text their agent reads.
+
+## Start it
+
+Node 22 or newer, nothing to install:
+
+    npm start
+
+Open the printed address, create an island and send your team the invite link. Teammates must be able to reach that
+address: use the "Same network" one, or put an HTTPS tunnel in front of port 4321 (campus Wi-Fi often blocks direct
+connections). Prefer HTTPS, because plain HTTP can be read by others on the network.
+
+## Connect a computer
+
+In the web app choose **Connect my computer** and run the two lines in your project folder. The second one prints the
+line that adds Potluck to Claude Code, Codex, Gemini CLI or Copilot CLI.
+
+## Hand over
+
+Out of usage? Keep your agent's window open and choose **Pack up my session** in the web app, or run this. It reads your last session from disk and uses no AI:
+
+    node ~/.potluck/potluck.mjs share --out --part "ben=finish the login form" --part "cy=write the tests"
+
+It sends your first request, the recent conversation, edited files, plan, branch and uncommitted changes. You see a
+preview first. If you still have usage, just ask your agent to "share this with Ben using Potluck"; its own summary is
+usually better.
+
+To pick up, ask your agent to "get my Potluck handoff and continue with my part", or run
+`node ~/.potluck/potluck.mjs pull`. Files land in `.potluck/`, which is kept out of git.
+
+## Good to know
+
+- Code still travels through GitHub. Potluck warns you about commits you have not pushed.
+- Everyone on the island can read every handoff. Anyone with the invite link can join.
+- Common key and password formats are removed, but that cannot catch everything. Read the preview.
+- Tool output is never included. Files such as `.env` and private keys are refused.
+- While your agent is open, teammates see your branch and the names of files you are changing.
+- The server keeps rooms in `data/` and deletes them after 14 days without activity.
+- **Pack up my session** lets the server ask your computer for its last session, so whoever runs the server must be someone
+  you trust. Connect without `--lifeboat` to turn it off; the `share` command always works.
+- Session logs are private formats and may change. Without one, Potluck still sends git state and your note.
+
+## What has been tested
+
+| | Receive a handoff | Share from its session log |
+|---|---|---|
+| Claude Code | real run | real log |
+| Codex | real run | sample log |
+| Copilot CLI | not yet | sample log, modelled on a real one |
+| Gemini CLI | not yet | sample log, from its source code |
+
+Spotting a usage limit is tested with sample log entries, not a real limit. If it misses one, press **I'm out of usage**.
+
+## Similar projects
+
+[Coopagents](https://github.com/Weichenleeeee123/coopagents) lets teammates' agents talk to each other directly through
+MCP, with the agents writing the messages. Potluck's focus is the moment an agent can no longer write anything.
+
+`npm test` runs the tests. [PROTOCOL.md](PROTOCOL.md) describes the API.

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Potluck</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body data-screen="start">
+  <div id="stage"><canvas id="island" aria-hidden="true"></canvas><div id="labels"></div></div>
+
+  <main id="start" hidden>
+    <h1>Potluck</h1>
+    <p id="start-lead">Hand your agent’s context to a teammate’s agent, even after your usage runs out.</p>
+    <p id="start-error" class="error" role="alert" hidden></p>
+    <form id="join-form" hidden>
+      <label>Your name <input name="memberName" maxlength="30" autocomplete="nickname" required></label>
+      <label>Your AI
+        <select name="agent" required>
+          <option value="claude">Claude</option>
+          <option value="codex">ChatGPT (Codex)</option>
+          <option value="gemini">Gemini</option>
+          <option value="copilot">GitHub Copilot</option>
+          <option value="other">Something else</option>
+        </select>
+      </label>
+      <button class="primary">Land on my island</button>
+      <button type="button" class="plain" data-do="to-create">Start a new team instead</button>
+    </form>
+    <form id="create-form" hidden>
+      <label>Your name <input name="memberName" maxlength="30" autocomplete="nickname" required></label>
+      <label>Your AI
+        <select name="agent" required>
+          <option value="claude">Claude</option>
+          <option value="codex">ChatGPT (Codex)</option>
+          <option value="gemini">Gemini</option>
+          <option value="copilot">GitHub Copilot</option>
+          <option value="other">Something else</option>
+        </select>
+      </label>
+      <label>Team name <input name="name" maxlength="60" placeholder="Our hackathon team" required></label>
+      <label>What are you building? (optional) <input name="goal" maxlength="500"></label>
+      <label>GitHub repo (optional) <input name="repo" type="url" maxlength="300" placeholder="https://github.com/…"></label>
+      <button class="primary">Start</button>
+      <button type="button" class="plain" data-do="to-code">I have an invite code</button>
+    </form>
+    <form id="code-form" hidden>
+      <label>Invite code <input name="code" maxlength="10" autocapitalize="characters" autocomplete="off" required></label>
+      <button class="primary">Find team</button>
+      <button type="button" class="plain" data-do="to-create">Start a new team instead</button>
+    </form>
+  </main>
+
+  <header id="hud" hidden>
+    <div><h1 id="room-name"></h1><p id="room-goal"></p></div>
+    <nav aria-label="Island">
+      <button data-do="invite">Invite</button>
+      <button data-do="connect" id="connect-button">Connect my computer</button>
+      <button data-do="toggle-out" id="out-button" aria-pressed="false">I’m out of usage</button>
+    </nav>
+    <p id="offline" role="status" hidden>Reconnecting…</p>
+  </header>
+
+  <aside id="panel" hidden aria-label="Team activity">
+    <div role="tablist" aria-label="Views">
+      <button role="tab" id="tab-handoffs" aria-controls="handoffs" aria-selected="true">Handoffs <b id="waiting-count" hidden></b></button>
+      <button role="tab" id="tab-chat" aria-controls="chat" aria-selected="false" tabindex="-1">Log <b id="chat-count" hidden></b></button>
+      <button role="tab" id="tab-team" aria-controls="team" aria-selected="false" tabindex="-1">Team</button>
+    </div>
+    <section role="tabpanel" id="handoffs" aria-labelledby="tab-handoffs">
+      <button class="primary" data-do="send">Send context</button>
+      <div id="lifeboat"></div>
+      <div id="handoff-list"></div>
+    </section>
+    <section role="tabpanel" id="chat" aria-labelledby="tab-chat" hidden>
+      <ol id="messages"></ol>
+      <form id="message-form"><label class="hidden" for="message">Message</label><textarea id="message" rows="1" maxlength="8000" placeholder="Message the team"></textarea><button class="primary">Send</button></form>
+    </section>
+    <section role="tabpanel" id="team" aria-labelledby="tab-team" hidden></section>
+  </aside>
+
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <p id="toast" role="status"></p>
+</body>
+</html>
