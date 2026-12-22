@@ -284,3 +284,29 @@ test('redaction, trimming and stream parsing', async () => {
   for await (const e of readEvents(new ReadableStream({ start(c) { for (const b of bytes) c.enqueue(Uint8Array.of(b)); c.close(); } }))) seen.push(e.t);
   assert.deepEqual(seen, ['é👋']);
 });
+
+test('a public server: visitors are told apart behind a proxy, and total storage is capped', async (t) => {
+  const start = async (options) => {
+    const app = createPotluck(options);
+    await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+    t.after(() => app.close());
+    return async (method, path, { ip, token, body } = {}) => (await fetch(`http://127.0.0.1:${app.server.address().port}${path}`, {
+      method, body: body && JSON.stringify(body), headers: { Connection: 'close', ...ip && { 'X-Forwarded-For': ip }, ...token && { Authorization: `Bearer ${token}` } },
+    }));
+  };
+  const guess = async (call, ips) => { let last; for (const ip of ips) last = (await call('GET', '/api/rooms/NOPE', { ip })).status; return last; };
+
+  const proxied = await start({ trustProxy: true });
+  // The client can invent the first address, never the last one.
+  assert.equal(await guess(proxied, Array.from({ length: 41 }, (_, i) => `9.9.9.${i}, 1.1.1.1`)), 429);
+  assert.equal(await guess(proxied, ['2.2.2.2']), 404);
+  const direct = await start({});
+  assert.equal(await guess(direct, Array.from({ length: 41 }, (_, i) => `1.1.1.${i}`)), 429);
+
+  const small = await start({ maxBytes: 10 });
+  const { token, code, memberId } = await (await small('POST', '/api/rooms', { body: { name: 'A', memberName: 'Ana' } })).json();
+  const ben = await (await small('POST', `/api/rooms/${code}/join`, { body: { memberName: 'Ben' } })).json();
+  assert.ok(memberId && ben.memberId);
+  const res = await small('POST', '/api/handoffs', { token, body: { title: 'T', body: 'more than ten bytes', to: [{ member: ben.memberId }] } });
+  assert.equal(res.status, 507, await res.text());
+});

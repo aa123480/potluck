@@ -52,7 +52,9 @@ function gitState(value) {
   };
 }
 
-export function createPotluck({ dataDir = null, heartbeatMs = 15_000 } = {}) {
+export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy = false, maxBytes = 2048 * MB } = {}) {
+  // The nearest proxy appends the address it saw; anything before that was written by the client.
+  const ipOf = (req) => (trustProxy && req.headers['x-forwarded-for']?.split(',').at(-1).trim()) || req.socket.remoteAddress;
   const rooms = new Map();
   const sessions = new Map(); // token hash -> { room, member, device }
   const streams = new Map(); // member id -> Map<response, isAgentSession>
@@ -176,7 +178,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000 } = {}) {
 
   // ---------- routes ----------
   const findRoom = (req, raw) => rooms.get(raw.toUpperCase())
-    ?? (limit(`miss:${req.socket.remoteAddress}`, 40), fail(404, 'No team has that code. Check the invite link.'));
+    ?? (limit(`miss:${ipOf(req)}`, 40), fail(404, 'No team has that code. Check the invite link.'));
   const findHandoff = (room, raw) => room.handoffs.find((h) => h.id === Number(raw)) ?? fail(404, `There is no handoff #${raw}.`);
   const webOnly = (device) => { if (device) fail(403, 'Do this in the web app.'); };
 
@@ -196,7 +198,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000 } = {}) {
 
   const open = {
     'POST /api/rooms': ({ req, body }) => {
-      limit(`create:${req.socket.remoteAddress}`, 20);
+      limit(`create:${ipOf(req)}`, 20);
       const room = {
         code: code(), name: line(body.name, 60, 'Team name'), goal: line(body.goal, 500, 'Goal', false), repo: repoUrl(body.repo),
         activeAt: Date.now(), nextHandoff: 1, members: [], messages: [], handoffs: [], pairs: [],
@@ -228,7 +230,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000 } = {}) {
         system(room, `${member.name} connected their computer.`);
         return { token, memberId, handle: member.handle, roomName: room.name };
       }
-      limit(`miss:${req.socket.remoteAddress}`, 40);
+      limit(`miss:${ipOf(req)}`, 40);
       fail(404, 'That code is wrong, used or expired. Get a new one from the web app.');
     },
   };
@@ -315,6 +317,8 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000 } = {}) {
       const listed = files.map((f) => ({ name: f.name, size: Math.floor(f.data.length * 3 / 4) }));
       const size = Buffer.byteLength(body.body) + listed.reduce((n, f) => n + f.size, 0);
       if (size > LIMIT.packet) fail(413, 'That handoff is over 12 MB. Push large files to the repo instead.');
+      const stored = [...rooms.values()].reduce((n, r) => n + r.handoffs.reduce((m, h) => m + h.size, 0), 0);
+      if (stored + size > maxBytes) fail(507, 'This Potluck server is out of space. Delete old handoffs or tell whoever runs it.');
       if (room.handoffs.length >= LIMIT.handoffs || size + room.handoffs.reduce((n, h) => n + h.size, 0) > LIMIT.roomBytes) {
         fail(413, 'This team is out of storage. Delete some old handoffs first.');
       }
@@ -451,7 +455,11 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000 } = {}) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const port = Number(process.env.PORT ?? 4321);
   const host = process.env.HOST ?? '0.0.0.0';
-  const app = createPotluck({ dataDir: process.env.POTLUCK_DATA ?? join(HERE, 'data') });
+  const maxMb = Number(process.env.POTLUCK_MAX_MB ?? 2048);
+  if (!(maxMb > 0)) { console.error('POTLUCK_MAX_MB must be a number above 0.'); process.exit(1); }
+  const app = createPotluck({
+    dataDir: process.env.POTLUCK_DATA ?? join(HERE, 'data'), trustProxy: process.env.TRUST_PROXY === '1', maxBytes: maxMb * MB,
+  });
   app.server.on('error', (e) => {
     console.error(e.code === 'EADDRINUSE' ? `Port ${port} is in use. Set PORT to another number.` : e.message);
     process.exit(1);
