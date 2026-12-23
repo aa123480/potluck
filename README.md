@@ -25,6 +25,23 @@ Open the printed address, create an island and send your team the invite link. T
 address: use the "Same network" one, or put an HTTPS tunnel in front of port 4321 (campus Wi-Fi often blocks direct
 connections). Prefer HTTPS, because plain HTTP can be read by others on the network.
 
+## Put it online
+
+On any Linux machine with Docker, using a free Tailscale account for the public HTTPS link:
+
+    docker compose run --rm --entrypoint "sh /config/login.sh" tailscale
+    docker compose up -d --build
+
+The first command prints a link; open it to approve the machine. It is needed only once. Potluck is then at `https://potluck.<your-tailnet>.ts.net`; teammates
+do not need Tailscale. If Funnel is off for your tailnet, `docker compose logs tailscale` says how to turn it on.
+
+Update with `git pull && docker compose up -d --build`. Teams are kept in the `potluck_data` volume, which
+`docker compose down -v` deletes.
+
+Behind another proxy, set `TRUST_PROXY=1` so rate limits apply per visitor. Set it only when every request comes through
+that proxy. `POTLUCK_MAX_MB` caps the handoffs stored by all teams together (default 2048). Hosts that stop or copy the
+process between requests, such as Vercel functions, will not work: Potluck keeps connections open and saves to disk.
+
 ## Connect a computer
 
 In the web app choose **Connect my computer** and run the two lines in your project folder. The second one prints the

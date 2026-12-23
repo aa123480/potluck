@@ -1,0 +1,38 @@
+# Potluck with a public HTTPS link from Tailscale Funnel. See "Put it online" in README.md.
+name: potluck
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    hostname: potluck
+    restart: unless-stopped
+    environment:
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_AUTH_ONCE: "true"
+      TS_SERVE_CONFIG: /config/funnel.json
+    volumes:
+      - tailscale:/var/lib/tailscale
+      - ./deploy:/config:ro
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4321:4321" # this machine only
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 200
+    environment:
+      TRUST_PROXY: "1"
+      POTLUCK_MAX_MB: "2048"
+    volumes:
+      - data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4321/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      start_period: 10s
+volumes:
+  tailscale:
+  data:
