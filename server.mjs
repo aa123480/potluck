@@ -53,12 +53,20 @@ function gitState(value) {
   };
 }
 
+function usageLevel(value) {
+  if (value === null) return null;
+  const { pct, resetsAt = null } = value ?? {};
+  if (!Number.isFinite(pct) || pct < 0 || !(resetsAt === null || Number.isSafeInteger(resetsAt))) fail(400, 'usage is malformed.');
+  return { pct: Math.min(100, Math.round(pct)), resetsAt };
+}
+
 export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy = false, maxBytes = 2048 * MB } = {}) {
   // The nearest proxy appends the address it saw; anything before that was written by the client.
   const ipOf = (req) => (trustProxy && req.headers['x-forwarded-for']?.split(',').at(-1).trim()) || req.socket.remoteAddress;
   const rooms = new Map();
   const sessions = new Map(); // token hash -> { room, member, device }
-  const streams = new Map(); // member id -> Map<response, isAgentSession>
+  const streams = new Map(); // member id -> Map<response, 'web' | 'agent' | 'widget'>
+  const usage = new Map(); // member id -> { pct, resetsAt }, for as long as their widget is connected
   const buckets = new Map();
   const memoryPackets = new Map();
   const packing = new Map(); // request id -> { memberId, expiresAt }
@@ -116,18 +124,22 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
   const viewRoom = ({ code, name, goal, repo }) => ({ code, name, goal, repo });
   const viewHandoff = ({ key, ...h }) => h;
   function viewMember({ web, device, ...m }) {
-    const open = streams.get(m.id);
-    return { ...m, linked: Boolean(device), online: Boolean(open?.size), working: Boolean(open && [...open.values()].includes(true)) };
+    const open = [...streams.get(m.id)?.values() ?? []];
+    // The widget runs all day, so on its own it does not mean that someone is here.
+    return {
+      ...m, linked: Boolean(device), online: open.some((kind) => kind !== 'widget'), working: open.includes('agent'),
+      widget: open.includes('widget'), usage: usage.get(m.id) ?? null,
+    };
   }
   function write(res, event) {
     if (res.writableLength > 16 * MB) return res.destroy(); // stuck reader; it will reconnect
     res.write(`data: ${JSON.stringify(event)}\n\n`);
   }
   const broadcast = (room, event) => { for (const m of room.members) for (const res of streams.get(m.id)?.keys() ?? []) write(res, event); };
-  /** Send to one member's agent sessions, or only to their browser tabs. */
-  const direct = (memberId, agent, event) => {
-    const targets = [...streams.get(memberId) ?? []].filter(([, isAgent]) => isAgent === agent).map(([res]) => res);
-    for (const res of agent ? targets.slice(-1) : targets) write(res, event);
+  /** Send to one member's browser tabs, or to one stream of another kind. */
+  const direct = (memberId, kind, event) => {
+    const targets = [...streams.get(memberId) ?? []].filter(([, k]) => k === kind).map(([res]) => res);
+    for (const res of kind === 'web' ? targets : targets.slice(-1)) write(res, event);
     return targets.length > 0;
   };
   const emitMember = (room, m) => broadcast(room, { type: 'member', member: viewMember(m) });
@@ -174,7 +186,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
     if (!member.device) return;
     sessions.delete(member.device);
     member.device = null;
-    for (const [res, agent] of streams.get(member.id) ?? []) if (agent) res.destroy();
+    for (const [res, kind] of streams.get(member.id) ?? []) if (kind !== 'web') res.destroy();
   }
 
   // ---------- routes ----------
@@ -263,12 +275,17 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
       save(room);
       return { ok: true };
     },
-    'PATCH /api/me': ({ room, me, body }) => {
+    'PATCH /api/me': ({ room, me, body, device }) => {
       const wasOut = me.outOfUsage;
       const next = {};
       if ('agent' in body) next.agent = agentOf(body.agent);
       if ('outOfUsage' in body) next.outOfUsage = typeof body.outOfUsage === 'boolean' ? body.outOfUsage : fail(400, 'outOfUsage must be true or false.');
       if ('git' in body) next.git = gitState(body.git);
+      if ('usage' in body) {
+        const level = usageLevel(body.usage);
+        if (!device) fail(403, 'Usage comes from the widget.');
+        if (level && [...streams.get(me.id)?.values() ?? []].includes('widget')) usage.set(me.id, level); else usage.delete(me.id);
+      }
       Object.assign(me, next);
       emitMember(room, me);
       if (wasOut !== me.outOfUsage) system(room, me.outOfUsage ? `${me.name} is out of usage.` : `${me.name} has usage again.`);
@@ -281,7 +298,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
       webOnly(device);
       limit(`pack:${me.id}`, 10);
       const id = newId();
-      if (!direct(me.id, true, { type: 'pack', id })) fail(409, 'Your computer is not reachable. Open your agent in the project folder, or run the share command.');
+      if (!direct(me.id, 'agent', { type: 'pack', id }) && !direct(me.id, 'widget', { type: 'pack', id })) fail(409, 'Your computer is not reachable. Open the Potluck widget or your agent in the project folder, or run the share command.');
       packing.set(id, { memberId: me.id, expiresAt: Date.now() + 60_000 });
       return { id };
     },
@@ -293,7 +310,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
         agent: agentOf(body.agent ?? ''), branch: line(body.branch, 200, 'Branch', false), commit: line(body.commit, 200, 'Commit', false),
         warnings: (Array.isArray(body.warnings) ? body.warnings : []).slice(0, 10).map((w) => line(w, 300, 'Warning', false)),
       };
-      direct(me.id, false, { type: 'packed', id: param, draft });
+      direct(me.id, 'web', { type: 'packed', id: param, draft });
       return { ok: true };
     },
     'POST /api/messages': ({ room, me, body, device }) => {
@@ -370,15 +387,16 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
     return handler && { handler, param: parts[2] };
   }
 
-  function subscribe(req, res, { room, member, device }, agent) {
+  function subscribe(req, res, { room, member, device }, kind) {
     let set = streams.get(member.id);
     if (!set) streams.set(member.id, (set = new Map()));
     if (set.size >= 12) { const oldest = set.keys().next().value; set.delete(oldest); oldest.destroy(); }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-    set.set(res, device && agent);
+    set.set(res, device ? kind : 'web');
     res.on('close', () => {
       set.delete(res);
-      member.seenAt = Date.now();
+      if (kind !== 'widget') member.seenAt = Date.now();
+      if (![...set.values()].includes('widget')) usage.delete(member.id);
       if (!set.size) streams.delete(member.id);
       if (rooms.has(room.code)) emitMember(room, member);
     });
@@ -433,7 +451,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
       const route = match(open, req.method, path);
       if (route) return json(200, await route.handler({ req, param: route.param, body: await readBody(req, LIMIT.smallBody) }));
       const session = () => sessions.get(hash((req.headers.authorization ?? '').replace(/^Bearer /, ''))) ?? fail(401, 'You are no longer connected to this team.');
-      if (req.method === 'GET' && path === '/api/events') return subscribe(req, res, session(), query === 'agent=1');
+      if (req.method === 'GET' && path === '/api/events') return subscribe(req, res, session(), { 'agent=1': 'agent', 'widget=1': 'widget' }[query] ?? 'web');
       const action = match(authed, req.method, path) ?? fail(404, 'Not found.');
       session(); // before reading a large body
       const body = await readBody(req, /^\/api\/(handoffs$|pack\/)/.test(path) ? LIMIT.body : LIMIT.smallBody);

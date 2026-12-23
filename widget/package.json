@@ -1,0 +1,110 @@
+{
+  "name": "potluck-widget",
+  "productName": "Potluck Widget",
+  "version": "0.5.0",
+  "description": "Shows your Claude usage on your desktop, and hands your session to your Potluck team when it runs out.",
+  "author": "aa123480",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "icon": "node scripts/make-icon.js",
+    "check": "node scripts/check-data.js",
+    "pack": "electron-builder --dir",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac"
+  },
+  "keywords": [
+    "claude",
+    "claude-code",
+    "widget",
+    "electron",
+    "potluck"
+  ],
+  "license": "Apache-2.0",
+  "dependencies": {
+    "koffi": "^3.3.8"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "dev.potluck-widget",
+    "productName": "Potluck Widget",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json",
+      {
+        "from": "../public",
+        "to": "src/shared",
+        "filter": [
+          "potluck.mjs"
+        ]
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/koffi/**"
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "extendInfo": {
+        "LSUIElement": true
+      }
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Potluck-Widget-Setup-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Potluck-Widget-Portable-${version}.${ext}"
+    },
+    "electronLanguages": [
+      "en-US"
+    ],
+    "dmg": {
+      "artifactName": "Potluck-Widget-${version}-${arch}.${ext}"
+    },
+    "protocols": [
+      {
+        "name": "Potluck",
+        "schemes": [
+          "potluck"
+        ]
+      }
+    ]
+  }
+}

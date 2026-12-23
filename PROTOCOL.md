@@ -9,14 +9,15 @@ Node >= 22, built-ins only. JSON bodies. `Authorization: Bearer <token>`. Errors
 ```
 Room    { code, name, goal, repo }
 Member  { id, name, handle, seat: 0-7, online, linked, agent: "claude"|"codex"|"gemini"|"copilot"|"cursor"|"other"|"",
-          working, outOfUsage, git: { branch, commit, ahead, changed: [path] } | null, seenAt }
+          working, widget, outOfUsage, usage: { pct: 0-100, resetsAt: ms|null } | null, git: { branch, commit, ahead, changed: [path] } | null, seenAt }
 Message { id, ts, from: memberId|null, kind: "chat"|"system", via: "web"|"agent", text }
 Handoff { id: 1,2…, ts, from, title, agent, branch, commit, auto, size, files: [{ name, size }],
           to: [{ member, part, status: "waiting"|"picked"|"done", ts }] }
 Packet  { body: markdown, files: [{ name, data: base64 }] }
 ```
 `online`: a browser tab or agent session is open. `linked`: a computer is connected. `working`: an agent session
-(the CLI's MCP server) is open right now. `auto`: built from the session log rather than written by a person or agent.
+(the CLI's MCP server) is open right now. `widget`: the desktop widget is connected; that alone does not make someone online.
+`usage`: how much of their 5-hour Claude limit is used, known only while the widget is connected and never saved. `auto`: built from the session log rather than written by a person or agent.
 
 | Call | Auth | Body → response |
 |---|---|---|
@@ -27,7 +28,7 @@ Packet  { body: markdown, files: [{ name, data: base64 }] }
 | `POST /api/link` | – | `{ pair }` → `{ token, memberId, handle, roomName }`; replaces the previous computer |
 | `DELETE /api/link` | web | disconnects your computer |
 | `PATCH /api/room` | any | `{ name?, goal?, repo? }` → Room |
-| `PATCH /api/me` | any | `{ agent?, outOfUsage?, git? }` → Member |
+| `PATCH /api/me` | any | `{ agent?, outOfUsage?, git?, usage? }` → Member; `usage` only from your computer |
 | `POST /api/pack` | web | asks your own computer to pack up its last session → `{ id }` |
 | `POST /api/pack/:id` | your computer | `{ title, body, files, warnings, agent, branch, commit }` or `{ error }` |
 | `POST /api/messages` | any | `{ text }` → Message |
@@ -35,11 +36,11 @@ Packet  { body: markdown, files: [{ name, data: base64 }] }
 | `GET /api/handoffs/:id` | any | → `{ handoff, packet }` |
 | `POST /api/handoffs/:id/status` | recipient | `{ status: "picked"|"done" }` → Handoff |
 | `DELETE /api/handoffs/:id` | sender | removes it and its files |
-| `GET /api/events` | any | SSE; `?agent=1` marks an agent session |
+| `GET /api/events` | any | SSE; `?agent=1` marks an agent session, `?widget=1` the widget |
 
 `agent` decides which island someone lives on. An agent session sets it when it starts.
 
-The lifeboat: `POST /api/pack` sends `{ type: "pack", id }` to your agent session. Its answer goes only to your own browser
+The lifeboat: `POST /api/pack` sends `{ type: "pack", id }` to your agent session, or to your widget if none is open. Its answer goes only to your own browser
 tabs as `{ type: "packed", id, draft }`, is not stored, and reaches the team only if you then send it as a handoff. A computer
 refuses unless it was connected with `--lifeboat`.
 

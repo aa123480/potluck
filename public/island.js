@@ -245,7 +245,7 @@ export function createIsland(canvas, labels) {
       a.puffs.forEach((p, i) => {
         if (still.matches) p.at = burning && i < 5 ? i / 5 : 1;
         else if (p.at < 1) p.at += dt / 4.2; // smoke already in the air drifts away even when the fire is out
-        else if (burning && t > a.puffAt) { p.at = 0; p.big = busy ? 1.25 : 0.85; p.lean = Math.random() - 0.5; a.puffAt = t + (busy ? 420 : 700); }
+        else if (burning && t > a.puffAt) { p.at = 0; p.big = busy ? 1.25 : 0.85; p.lean = Math.random() - 0.5; a.puffAt = t + (busy ? 420 : 700) * (1 + (a.m.usage?.pct ?? 0) / 40); } // a low fire smokes less
         const s = p.at < 1 ? (0.34 + p.at * 0.55) * p.big * Math.min(1, (1 - p.at) * 2.4) : 0;
         spot.makeScale(s, s, s);
         spot.setPosition(cx + p.at * p.at * 1.5 + p.lean * p.at * 0.6, CHIMNEY.y + p.at * 3, cz + p.lean * p.at);
@@ -464,7 +464,7 @@ export function createIsland(canvas, labels) {
         const a = actors.get(m.id);
         a.m = m;
         a.label.firstChild.textContent = m.id === you ? `${m.name} (you)` : m.name;
-        a.label.lastChild.textContent = m.outOfUsage ? 'out of usage' : m.working ? 'agent open' : m.online ? '' : 'away';
+        a.label.lastChild.textContent = m.outOfUsage ? 'out of usage' : m.usage ? `${m.usage.pct}% used` : m.working ? 'agent open' : m.online ? '' : 'away';
       }
       layout();
       stack();

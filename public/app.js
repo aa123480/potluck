@@ -204,10 +204,11 @@ function renderRoom() {
 }
 /** Offered to its owner when their usage has run out. */
 function renderLifeboat() {
-  const { outOfUsage, linked, working } = me();
+  const { outOfUsage, linked, working, widget } = me();
+  const reachable = working || widget;
   $('#lifeboat').replaceChildren(...(outOfUsage && state.members.length > 1 ? [h('div', { class: 'lifeboat' }, h('h2', {}, 'You’re out of usage'),
-    h('p', {}, working ? 'Pack up your last session and hand it over. This uses no AI.' : linked ? 'Open your agent in the project folder to pack up from here, or run the share command.' : 'Connect your computer to hand over your last session without any AI.'),
-    working ? h('button', { class: 'primary', onclick: attempt(packUp) }, 'Pack up my session') : h('button', { onclick: () => actions.connect() }, linked ? 'Show the command' : 'Connect my computer'))] : []));
+    h('p', {}, reachable ? 'Pack up your last session and hand it over. This uses no AI.' : linked ? 'Open the Potluck widget, or your agent in the project folder, to pack up from here, or run the share command.' : 'Connect your computer to hand over your last session without any AI.'),
+    reachable ? h('button', { class: 'primary', onclick: attempt(packUp) }, 'Pack up my session') : h('button', { onclick: () => actions.connect() }, linked ? 'Show the command' : 'Connect my computer'))] : []));
 }
 const packs = new Map(); // request id -> resolve
 async function packUp(e) {
@@ -278,6 +279,7 @@ function renderMessages() {
 function renderTeam() {
   $('#team').replaceChildren(...state.members.map((m) => h('article', { class: 'mate' }, h('h2', {}, chip(m.id)),
     h('p', {}, m.outOfUsage ? 'Out of usage' : m.working ? `${AGENT[m.agent] ?? 'Agent'} session open` : m.online ? 'Online' : `Away since ${time(m.seenAt)}`, m.linked ? '' : ' · computer not connected'),
+    m.usage && h('p', {}, `${m.usage.pct}% of their 5-hour Claude limit used${m.usage.resetsAt ? `, resets ${time(m.usage.resetsAt)}` : ''}`.replace('their', m.id === state.you ? 'your' : 'their')),
     m.id === state.you ? h('label', {}, 'Your island', h('select', { onchange: attempt((e) => api('PATCH', '/api/me', { agent: e.target.value })) },
       ['claude', 'codex', 'gemini', 'copilot', 'other'].map((k) => h('option', { value: k, selected: k === islandOf(m.agent) }, islandName(k))))) : h('p', {}, islandName(m.agent)),
     m.git && h('p', {}, `On ${m.git.branch || 'a detached commit'}${m.git.ahead ? `, ${m.git.ahead} commit${m.git.ahead > 1 ? 's' : ''} not pushed` : ''}`),
@@ -377,9 +379,13 @@ async function link() {
   const { pair } = await api('POST', '/api/pair');
   const join = (boat) => `node "$HOME/potluck.mjs" join ${origin} ${pair}${boat ? ' --lifeboat' : ''}`;
   const second = h('div', {}, command(join(true)));
-  showDialog('Connect my computer', h('p', {}, 'Run both lines in your project folder. You need Node 22 or newer.'),
+  let boat = true;
+  const inWidget = () => { location.href = `potluck://join?server=${encodeURIComponent(origin)}&pair=${pair}${boat ? '&lifeboat=1' : ''}`; };
+  showDialog('Connect my computer',
+    h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: inWidget }, 'Open in the Potluck widget')),
+    h('p', {}, 'The widget shows your Claude usage on your desktop and hands your session over when it runs out. No widget? Run both lines in your project folder. You need Node 22 or newer.'),
     command(`${windows ? 'curl.exe' : 'curl'} -fsSL ${origin}/potluck.mjs -o "$HOME/potluck.mjs"`), second,
-    h('label', { class: 'tick' }, h('input', { type: 'checkbox', checked: true, onchange: (e) => second.replaceChildren(command(join(e.target.checked))) }), 'Let me pack up my session from this page when my usage runs out'),
+    h('label', { class: 'tick' }, h('input', { type: 'checkbox', checked: true, onchange: (e) => { boat = e.target.checked; second.replaceChildren(command(join(boat))); } }), 'Let me pack up my session from this page when my usage runs out'),
     h('p', {}, 'Leave that off if you don’t trust whoever runs this Potluck server: the packed session passes through it for you to review.'),
     h('p', {}, 'The second line prints how to add Potluck to Claude Code, Codex, Gemini or Copilot. The code works once, for 15 minutes.'),
     h('p', {}, 'Your AI login stays on your computer. While your agent is open, teammates can see your branch and the names of files you’re changing.'));

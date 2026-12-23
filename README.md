@@ -14,6 +14,9 @@ teammate the part they should finish. Everyone keeps their own account and their
 - **Lifeboat.** When your AI hits its limit, Potluck notices and offers to pack up your session from the web page. You
   read and edit it, then send it.
 
+- **Desktop widget.** Your Claude usage always in view. It keeps your session packed, and sends it to your team when you
+  hit your limit.
+
 Reading a handoff does use the receiver's tokens, like any other text their agent reads.
 
 ## Start it
@@ -47,6 +50,39 @@ process between requests, such as Vercel functions, will not work: Potluck keeps
 
 In the web app choose **Connect my computer** and run the two lines in your project folder. The second one prints the
 line that adds Potluck to Claude Code, Codex, Gemini CLI or Copilot CLI.
+
+## The widget
+
+![The widget: a house on Claude island, its usage, and a handoff about to sail](docs/widget.png)
+
+A small window for Windows and macOS that stays on top. The chimney smokes while you have Claude usage left. It also shows
+the steps of your current Claude Code task.
+
+    npm run widget
+
+Or build an installer with `npm run dist:win` or `npm run dist:mac` inside `widget/`. Pushing a tag such as `v0.5.0` makes
+GitHub build both and publish them as a release. They are not signed, so Windows and macOS warn the first time.
+
+**Connect it:** on the island page choose **Connect my computer**, then **Open in the Potluck widget** (needs the installed
+widget; otherwise paste the "join" line into it). Projects already connected with the command line show up by themselves.
+
+**What it does for each connected project**
+
+- **Stores** your last Claude Code session with its uncommitted changes in `~/.potluck/packs/`, refreshed every few minutes
+  while you work. This stays on your computer.
+- **Sends** it when you reach your 5-hour or weekly limit. A one-minute countdown shows who gets it, with **Send now** and
+  **Don't send**. Open steps of Claude's plan are divided among teammates who still have usage. Each limit sends at most once
+  per project, and only if you used the session in the last half hour.
+- **Receives**: a teammate's context brings the widget forward. **Pick up** saves it in the project and copies a prompt for your agent.
+- **Tells the island** how much of your 5-hour limit is used, for as long as the widget runs.
+
+In its settings you can make it ask first, never send, or not show your usage. An automatic handoff is not reviewed by
+anyone, so remember that removing keys and passwords is best effort.
+
+For exact numbers it asks Anthropic once a minute with the login Claude Code saved on your computer (`claude auth login`),
+which goes nowhere else. If that login has expired, it runs one tiny `claude -p` so Claude Code renews it, at most every 30
+minutes. Without a login you see an estimate marked `~`, which never triggers a handoff; Claude Code's own "limit reached"
+message does.
 
 ## Hand over
 
@@ -82,6 +118,7 @@ To pick up, ask your agent to "get my Potluck handoff and continue with my part"
 | Copilot CLI | not yet | sample log, modelled on a real one |
 | Gemini CLI | not yet | sample log, from its source code |
 
+The widget's full path, from joining to an automatic handoff, is tested in a packaged Linux build with made-up usage numbers.
 Spotting a usage limit is tested with sample log entries, not a real limit. If it misses one, press **I'm out of usage**.
 
 ## The 3D map
@@ -97,4 +134,4 @@ made or endorsed by any of them.
 [Coopagents](https://github.com/Weichenleeeee123/coopagents) lets teammates' agents talk to each other directly through
 MCP, with the agents writing the messages. Potluck's focus is the moment an agent can no longer write anything.
 
-`npm test` runs the tests. [PROTOCOL.md](PROTOCOL.md) describes the API.
+`npm test` runs the tests. The widget lives in `widget/` and uses the same `public/potluck.mjs` as the command line. [PROTOCOL.md](PROTOCOL.md) describes the API.
