@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -120,6 +120,9 @@ test('a Codex session is found by its project folder', async (t) => {
   ]);
   writeFileSync(join(folder, 'rollout-1.jsonl'), log(a.project, 'Make the API'));
   writeFileSync(join(folder, 'rollout-2.jsonl'), log(s.dir, 'OTHER PROJECT'));
+  mkdirSync(join(a.project, 'nested'));
+  git(join(a.project, 'nested'), 'init', '-q');
+  writeFileSync(join(folder, 'rollout-3.jsonl'), log(join(a.project, 'nested'), 'OTHER PROJECT'));
   const r = await a.run('share', '--yes');
   assert.equal(r.status, 0, r.out);
   const { handoff, packet } = await s.api('GET', '/api/handoffs/1', null, s.ben.token);
@@ -127,6 +130,36 @@ test('a Codex session is found by its project folder', async (t) => {
   assert.equal(handoff.to.length, 2);
   assert.ok(packet.body.includes('Make the API') && packet.body.includes('- `api.js`'));
   assert.ok(!packet.body.includes('OTHER PROJECT') && !packet.body.includes('environment_context'));
+});
+
+test('sessions are found through folder links and from subfolders', async (t) => {
+  const s = await setup(t);
+  const a = laptop(s, 'ana');
+  await a.join(s.ana);
+  const alias = join(s.dir, 'alias');
+  symlinkSync(a.project, alias, 'junction'); // like /tmp on a Mac
+  const folder = join(a.root, 'codex', 'sessions');
+  mkdirSync(folder, { recursive: true });
+  const codex = (cwd, words) => jsonl([{ type: 'session_meta', payload: { cwd } }, { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: words }] } }]);
+  writeFileSync(join(folder, 'rollout-1.jsonl'), codex(alias, 'Through the link'));
+  let r = await a.run('share', '--yes');
+  assert.equal(r.status, 0, r.out);
+  assert.ok((await s.api('GET', '/api/handoffs/1', null, s.ben.token)).packet.body.includes('Through the link'));
+
+  const sub = join(a.project, 'api');
+  mkdirSync(sub);
+  mkdirSync(`${a.project}-api`);
+  const claude = (cwd, name, words) => {
+    const at = join(a.root, 'claude', 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'));
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, name), jsonl([{ type: 'mode' }, { type: 'user', cwd, message: { role: 'user', content: words } }]));
+  };
+  claude(sub, 'a.jsonl', 'From the subfolder');
+  claude(`${a.project}-api`, 'b.jsonl', 'NEIGHBOUR PROJECT'); // the same log folder name, and newer
+  r = await a.run('share', '--yes', '--agent', 'claude');
+  assert.equal(r.status, 0, r.out);
+  const { packet } = await s.api('GET', '/api/handoffs/2', null, s.ben.token);
+  assert.ok(packet.body.includes('From the subfolder') && !packet.body.includes('NEIGHBOUR'));
 });
 
 test('agents hand over through MCP, and presence shows while the session is open', async (t) => {

@@ -204,19 +204,38 @@ function parseCopilot(rows) {
 const PARSERS = { claude: parseClaude, codex: parseCodex, gemini: parseGemini, copilot: parseCopilot };
 const samePath = (a, b) => { const n = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; }; return n(a) === n(b); };
 
+const jsonString = (text) => { try { return JSON.parse(text); } catch { return ''; } };
 const list = (folder) => { try { return readdirSync(folder); } catch { return []; } };
 
 /** Logs of sessions that ran in this project, newest first. */
 function sessionLogs(root, dir, wanted) {
   const found = [];
   const add = (agent, file) => { try { found.push({ agent, file, at: statSync(file).mtimeMs }); } catch { /* removed meanwhile */ } };
-  const here = (cwd) => cwd && [root, dir].some((d) => samePath(cwd.trim(), d));
+  const real = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
+  const seen = new Map();
+  /** Did it run in this project or a folder of it? Not in a parent folder or a nested repo: those are other work. */
+  const here = (raw) => {
+    if (!raw) return false;
+    if (!seen.has(raw)) {
+      const cwd = real(raw.trim());
+      const rel = path.relative(real(root), cwd);
+      const inside = rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+      seen.set(raw, samePath(cwd, real(root)) || samePath(cwd, real(dir)) || Boolean(inside && existsSync(cwd) && samePath(projectRoot(cwd), real(root))));
+    }
+    return seen.get(raw);
+  };
   const use = (agent) => !wanted || wanted === agent;
   if (use('claude')) {
     const base = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude'), 'projects');
-    for (const d of new Set([root, path.resolve(dir)])) {
-      const folder = path.join(base, d.replace(/[^A-Za-z0-9]/g, '-'));
-      for (const f of list(folder)) if (f.endsWith('.jsonl')) add('claude', path.join(folder, f));
+    const names = [...new Set([root, path.resolve(dir)])].map((d) => d.replace(/[^A-Za-z0-9]/g, '-'));
+    for (const name of list(base)) {
+      const exact = names.includes(name);
+      if (!exact && !names.some((n) => name.startsWith(`${n}-`))) continue;
+      for (const f of list(path.join(base, name)).filter((n) => n.endsWith('.jsonl'))) {
+        const file = path.join(base, name, f);
+        // "app-api" is either app/api or a neighbour called app-api; only the log itself can tell.
+        if (exact || here(jsonString(readPart(file, 256 * 1024).match(/"cwd":("(?:[^"\\]|\\.)*")/)?.[1]))) add('claude', file);
+      }
     }
   }
   if (use('codex')) {
@@ -315,7 +334,7 @@ export function buildPacket({ root, dir, title, note, written, session, diff = t
       else if (patch.length > 5 * MB) warnings.push('Your uncommitted changes are too large to attach. Commit and push them.');
       else if (patch) {
         files.push({ name: 'uncommitted.patch', data: Buffer.from(patch).toString('base64') });
-        lines.push(`- Those edits are attached as \`uncommitted.patch\`. Apply with \`git apply\` on commit ${state.commit.split(' ')[0]}.`);
+        lines.push(`- Those edits are attached as \`uncommitted.patch\`. Apply with \`git apply\` on commit ${state.commit.split(' ')[0]}. If you have edits of your own to the same files, commit them first, then use \`git apply --3way\` and settle any conflicts it marks.`);
       }
       const untracked = git(root, 'ls-files', '--others', '--exclude-standard').trim();
       if (untracked) warnings.push('New files that were never added to git are listed but not attached. Commit them, or attach them yourself.');
@@ -416,7 +435,7 @@ Out of usage? Hand over without any AI:
     const to = recipients(v.to?.split(',').map((s) => s.trim()).filter(Boolean), parts, others);
     if (!to.length) throw new Stop('Nobody else has joined yet. Send them the invite link first.');
     const session = v['no-session'] ? null : findSession(room.root, dir, v.agent);
-    if (!session && !v['no-session']) console.log('No Claude Code, Codex, Gemini or Copilot session found for this folder, so only the code state and your note are included.');
+    if (!session && !v['no-session']) console.log('No Claude Code, Codex, Gemini or Copilot session found for this folder, so only the code state and your note are included.\nPotluck looks for sessions that were opened inside the project folder.');
     const p = buildPacket({ root: room.root, dir, title: v.title ?? titleOf(session), note: v.note, session, diff: !v['no-diff'], paths: v.file ?? [] });
     if (!p.body.trim()) throw new Stop('There is nothing to share. Add --note.');
     p.title = redact(p.title).text;
@@ -496,7 +515,7 @@ async function serveMcp(dir) {
         const client = String(m.params?.clientInfo?.name ?? '').toLowerCase();
         room.agent = ['claude', 'codex', 'gemini', 'copilot', 'cursor'].find((n) => client.includes(n));
         if (room.agent) room.call('PATCH', '/api/me', { agent: room.agent }).catch(() => {}); // move to that AI's island
-        return { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'potluck', version: '0.3.0' }, instructions: 'Potluck passes context between teammates in this project. When the user mentions their team, a handoff or continuing someone\'s work, start with team_status.' };
+        return { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'potluck', version: '0.4.1' }, instructions: 'Potluck passes context between teammates in this project. When the user mentions their team, a handoff or continuing someone\'s work, start with team_status.' };
       }
       if (m.method === 'ping') return {};
       if (m.method === 'tools/list') return { tools: TOOLS };
