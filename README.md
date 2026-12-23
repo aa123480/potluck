@@ -78,7 +78,7 @@ To pick up, ask your agent to "get my Potluck handoff and continue with my part"
 | | Receive a handoff | Share from its session log |
 |---|---|---|
 | Claude Code | real run | real log |
-| Codex | real run (Windows and macOS) | sample log |
+| Codex | real run (Windows and macOS) | real log (macOS) |
 | Copilot CLI | not yet | sample log, modelled on a real one |
 | Gemini CLI | not yet | sample log, from its source code |
 
