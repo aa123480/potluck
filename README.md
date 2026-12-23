@@ -5,11 +5,12 @@ Hand your AI agent's context to a teammate's agent, even after your own usage ha
 When one person's Claude or Codex hits its limit mid-hackathon, Potluck packs up what they were doing and gives each
 teammate the part they should finish. Everyone keeps their own account and their own agent.
 
-![Three islands with ships carrying context between them](docs/islands.png)
+![3D islands for Claude, ChatGPT and Gemini, with Viking longships between them](docs/islands.png)
 
 - **No tokens to hand over.** Potluck reads the session log on your disk, so it works at zero usage.
 - **An island for each AI.** Claude, ChatGPT, Gemini and Copilot users each live on their own island. Context for a
-  neighbour is carried to the post; context for another AI goes by ship.
+  neighbour is carried to the post; context for another AI goes by Viking longship.
+- **See who can still work.** Every house has a chimney. It smokes while its owner has usage and goes cold when they run out.
 - **Lifeboat.** When your AI hits its limit, Potluck notices and offers to pack up your session from the web page. You
   read and edit it, then send it.
 
@@ -82,6 +83,14 @@ To pick up, ask your agent to "get my Potluck handoff and continue with my part"
 | Gemini CLI | not yet | sample log, from its source code |
 
 Spotting a usage limit is tested with sample log entries, not a real limit. If it misses one, press **I'm out of usage**.
+
+## The 3D map
+
+Drag to look around, scroll or pinch to zoom, double-click to reset. It is drawn with [three.js](https://threejs.org) (MIT), bundled
+in `public/three.js`; `vendor/three.entry.js` says how to rebuild it. Without WebGL the map is left out and everything else works.
+
+The mascots and logos belong to Anthropic, OpenAI, Google and GitHub. They only show which AI a teammate uses; Potluck is not
+made or endorsed by any of them.
 
 ## Similar projects
 

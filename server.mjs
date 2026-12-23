@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
+import { gzipSync } from 'node:zlib';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -401,6 +402,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
     return body && typeof body === 'object' && !Array.isArray(body) ? body : fail(400, 'The request body must be a JSON object.');
   }
 
+  const assets = new Map(); // file name -> { data, tag, zipped }
   async function serveFile(req, res, path) {
     if (!['GET', 'HEAD'].includes(req.method)) fail(405, 'Method not allowed.');
     const name = path === '/' ? 'index.html' : path.slice(1);
@@ -408,7 +410,12 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
     if (!/^[\w-]+(\.[\w-]+)+$/.test(name) || !type) fail(404, 'Not found.'); // flat folder, so no traversal
     let data;
     try { data = await readFile(join(HERE, 'public', name)); } catch { fail(404, 'Not found.'); }
-    res.writeHead(200, { 'Content-Type': type, 'Content-Length': data.length, 'Cache-Control': 'no-cache' });
+    let asset = assets.get(name);
+    if (!asset?.data.equals(data)) assets.set(name, (asset = { data, tag: `"${hash(data).slice(0, 20)}"`, zipped: gzipSync(data) }));
+    const head = { 'Content-Type': type, 'Cache-Control': 'no-cache', ETag: asset.tag, Vary: 'Accept-Encoding' };
+    if (req.headers['if-none-match']?.replace(/^W\//, '') === asset.tag) { res.writeHead(304, head); return res.end(); }
+    if (/\bgzip\b/.test(req.headers['accept-encoding'] ?? '')) { data = asset.zipped; head['Content-Encoding'] = 'gzip'; }
+    res.writeHead(200, { ...head, 'Content-Length': data.length });
     res.end(req.method === 'HEAD' ? undefined : data);
   }
 

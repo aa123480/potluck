@@ -310,3 +310,18 @@ test('a public server: visitors are told apart behind a proxy, and total storage
   const res = await small('POST', '/api/handoffs', { token, body: { title: 'T', body: 'more than ten bytes', to: [{ member: ben.memberId }] } });
   assert.equal(res.status, 507, await res.text());
 });
+
+test('the web app is compressed and only sent again when it changes', async (t) => {
+  const app = createPotluck();
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  t.after(() => app.close());
+  const get = (headers) => fetch(`http://127.0.0.1:${app.server.address().port}/three.js`, { headers: { Connection: 'close', ...headers } });
+  const file = readFileSync(new URL('../public/three.js', import.meta.url), 'utf8');
+  const zipped = await get({ 'Accept-Encoding': 'gzip' });
+  assert.ok(Number(zipped.headers.get('content-length')) < file.length / 3);
+  assert.equal(await zipped.text(), file);
+  const plain = await get({ 'Accept-Encoding': 'identity' });
+  assert.equal(plain.headers.get('content-encoding'), null);
+  assert.equal(await plain.text(), file);
+  assert.equal((await get({ 'If-None-Match': zipped.headers.get('etag') })).status, 304);
+});

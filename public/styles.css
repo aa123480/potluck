@@ -37,7 +37,8 @@ form { display: grid; gap: 14px; }
 .error, .warn { padding: 8px 12px; border: 2px solid var(--alert); color: var(--alert); font-weight: 600; }
 
 #stage { position: relative; grid-area: 1 / 1; overflow: hidden; }
-#island { display: block; image-rendering: pixelated; }
+#island { display: block; cursor: grab; }
+#island:active { cursor: grabbing; }
 #labels > * { position: absolute; top: 0; left: 0; pointer-events: none; text-align: center; }
 .name { display: grid; font: 12px/1.25 var(--mono); background: #fff; color: #12305a; border: 2px solid #12305a; padding: 1px 6px; white-space: nowrap; max-width: 150px; }
 .name b { overflow: hidden; text-overflow: ellipsis; }
@@ -45,14 +46,13 @@ form { display: grid; gap: 14px; }
 .bubble { width: max-content; max-width: 210px; padding: 6px 10px; background: #fff; color: #12305a; border: 3px solid #12305a; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
 .bubble::after { content: ""; position: absolute; left: calc(50% - 4px); bottom: -9px; width: 8px; height: 6px; background: #12305a; }
 
-.sign { z-index: 0; padding: 1px 8px; background: #12305a; color: #fff; font: 700 12px/1.5 var(--mono); white-space: nowrap; }
+.sign { padding: 1px 8px; border-left: 6px solid; background: #12305a; color: #fff; font: 700 12px/1.5 var(--mono); white-space: nowrap; }
 .lifeboat { margin: 14px 0 0; padding: 14px; border: 3px solid var(--blue); display: grid; gap: 8px; }
 .lifeboat h2 { font-size: 16px; }
 .tick { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 
 #start { grid-area: 1 / 1; z-index: 200; align-self: center; justify-self: start; margin: 16px clamp(16px, 7vw, 110px); width: min(390px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; display: grid; gap: 14px; padding: 24px; background: var(--paper); border: 4px solid var(--line); }
 #start h1 { font-size: 34px; line-height: 1; letter-spacing: -.04em; }
-body[data-screen=start] #stage { left: min(200px, 14vw); width: calc(100% - min(200px, 14vw)); }
 
 #hud { grid-area: 1 / 1; z-index: 200; align-self: start; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; padding: 14px; pointer-events: none; }
 #hud > * { pointer-events: auto; }
@@ -118,6 +118,5 @@ details > * + * { margin-top: 8px; }
   #hud nav { gap: 4px; } #hud nav button { padding: 4px 6px; font-size: 12px; }
   button { min-height: 44px; }
   .name { font-size: 11px; padding: 0 4px; } .name span { display: none; }
-  body[data-screen=start] #stage { left: 0; width: 100%; }
   #start { align-self: end; justify-self: center; }
 }
