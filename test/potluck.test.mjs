@@ -46,6 +46,56 @@ test('someone out of usage hands work to a teammate with no AI involved', async 
   assert.equal(now.members[0].outOfUsage, true);
 });
 
+test('new files travel with the handoff, except secrets', async (t) => {
+  const s = await setup(t);
+  const a = laptop(s, 'ana');
+  const b = laptop(s, 'ben');
+  await a.join(s.ana);
+  await b.join(s.ben);
+  writeFileSync(join(a.project, 'login.js'), 'old\n');
+  git(a.project, 'add', '.');
+  git(a.project, 'commit', '-qm', 'start');
+  git(b.project, 'pull', '-q', a.project, 'main');
+  writeFileSync(join(a.project, 'login.js'), 'new\n');
+  mkdirSync(join(a.project, 'src'));
+  writeFileSync(join(a.project, 'src', 'new page [1].js'), 'made by the agent\n');
+  writeFileSync(join(a.project, 'logo.bin'), Buffer.from([0, 255, 1, 254, 0, 7]));
+  writeFileSync(join(a.project, 'staged.js'), 'staged\n');
+  git(a.project, 'add', 'staged.js');
+  writeFileSync(join(a.project, '.env'), 'PLAIN=1\n');
+  writeFileSync(join(a.project, 'config.js'), 'const key = "sk-ant-abcdefghijklmnop1234567890"\n');
+  claudeLog(a);
+  const before = git(a.project, 'status', '--porcelain');
+  const sent = await a.run('share', '--to', 'ben', '--yes');
+  assert.equal(sent.status, 0, sent.out);
+  assert.match(sent.out, /New files left out: \.env, config\.js/);
+  assert.equal(git(a.project, 'status', '--porcelain'), before, 'the sender\'s staging area is untouched');
+
+  assert.equal((await b.run('pull')).status, 0);
+  const folder = join(b.project, '.potluck', '1');
+  assert.match(readFileSync(join(folder, 'context.md'), 'utf8'), /creates these new files: .*new page \[1\]\.js/);
+  git(b.project, 'apply', join(folder, 'uncommitted.patch'));
+  assert.equal(readFileSync(join(b.project, 'login.js'), 'utf8').trim(), 'new');
+  assert.equal(readFileSync(join(b.project, 'src', 'new page [1].js'), 'utf8').trim(), 'made by the agent');
+  assert.equal(readFileSync(join(b.project, 'staged.js'), 'utf8').trim(), 'staged');
+  assert.deepEqual([...readFileSync(join(b.project, 'logo.bin'))], [0, 255, 1, 254, 0, 7]);
+  assert.ok(!existsSync(join(b.project, '.env')) && !existsSync(join(b.project, 'config.js')));
+});
+
+test('a project with no commits yet can still be handed over', async (t) => {
+  const s = await setup(t);
+  const a = laptop(s, 'ana');
+  const b = laptop(s, 'ben');
+  await a.join(s.ana);
+  await b.join(s.ben);
+  writeFileSync(join(a.project, 'first.js'), 'hello\n');
+  claudeLog(a);
+  assert.equal((await a.run('share', '--to', 'ben', '--yes')).status, 0);
+  assert.equal((await b.run('pull')).status, 0);
+  git(b.project, 'apply', join(b.project, '.potluck', '1', 'uncommitted.patch'));
+  assert.equal(readFileSync(join(b.project, 'first.js'), 'utf8').trim(), 'hello');
+});
+
 test('a Codex session is found by its project folder', async (t) => {
   const s = await setup(t);
   const a = laptop(s, 'ana');

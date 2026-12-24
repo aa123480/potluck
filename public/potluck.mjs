@@ -3,9 +3,9 @@
 // It works even when your AI has run out of usage: "share" reads the session log on your disk, not the AI.
 import { execFileSync } from 'node:child_process';
 import {
-  appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync, writeFileSync,
+  appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync, writeFileSync, lstatSync, mkdtempSync, rmSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -328,6 +328,36 @@ function attach(root, file, { insideOnly = false } = {}) {
   return { name: path.basename(real), data: readFileSync(real).toString('base64') };
 }
 
+/** Every uncommitted change as one patch, including files git was never told about. Your own staging area is not touched. */
+function uncommitted(root, hasCommit) {
+  const added = [];
+  const leftOut = [];
+  const fresh = git(root, 'ls-files', '--others', '--exclude-standard', '-z').split('\0').filter((f) => f && !f.startsWith('.potluck/'));
+  let size = 0;
+  for (const f of fresh) {
+    let ok = false;
+    try {
+      const info = lstatSync(path.join(root, f));
+      // Links are skipped because they can point outside the project.
+      ok = info.isFile() && !isSecretFile(f) && !/(^|\/)node_modules\//.test(f) && added.length < 500 && size + info.size <= 4 * MB && !redact(readFileSync(path.join(root, f), 'utf8')).count;
+      if (ok) size += info.size;
+    } catch { /* it vanished or can't be read */ }
+    (ok ? added : leftOut).push(f);
+  }
+  const base = hasCommit ? 'HEAD' : '4b825dc642cb6eb9a060e54bf8d69288fbee4904'; // git's name for "no files at all"
+  const temp = mkdtempSync(path.join(tmpdir(), 'potluck-index-'));
+  try {
+    // Git only puts files it knows about in a patch, so list the new ones in a throwaway copy of the staging area.
+    const index = path.join(temp, 'index');
+    const real = path.resolve(root, git(root, 'rev-parse', '--git-path', 'index').trim());
+    if (existsSync(real)) copyFileSync(real, index);
+    const run = (args, input) => execFileSync('git', args, { cwd: root, encoding: 'utf8', input, maxBuffer: 64 * MB, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: { ...process.env, GIT_INDEX_FILE: index } });
+    if (added.length) run(['--literal-pathspecs', 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], added.join('\0'));
+    const secret = run(['diff', base, '--name-only', '--no-renames', '-z']).split('\0').filter((f) => f && isSecretFile(f));
+    return { patch: run(['diff', base, '--binary', '--no-renames', '--no-ext-diff', '--no-color', '--', ':/', ...secret.map((f) => `:(top,exclude,literal)${f}`)]), added, leftOut };
+  } catch { return { patch: '', added: [], leftOut: ['all of them, because git could not make a patch'] }; } finally { rmSync(temp, { recursive: true, force: true }); }
+}
+
 /** Build the handoff document. `written` is a summary from a person or agent; the log is used otherwise. */
 export function buildPacket({ root, dir, title, note, written, session, diff = true, paths = [], insideOnly }) {
   const state = gitState(root);
@@ -344,16 +374,16 @@ export function buildPacket({ root, dir, title, note, written, session, diff = t
     if (state.ahead) warnings.push(`${state.ahead} commit(s) are not pushed. Run "git push" so teammates get the code.`);
     if (state.changed.length) lines.push(`- Uncommitted: ${state.changed.slice(0, 40).map((f) => `\`${f}\``).join(', ')}`);
     if (diff && state.changed.length) {
-      const names = git(root, 'diff', 'HEAD', '--name-only', '-z').split('\0').filter((f) => f && !isSecretFile(f));
-      const patch = names.length ? git(root, 'diff', 'HEAD', '--binary', '--', ...names.map((f) => `:(top,literal)${f}`)) : '';
+      const { patch, added, leftOut } = uncommitted(root, Boolean(state.commit));
+      if (leftOut.length) warnings.push(`New files left out: ${leftOut.slice(0, 10).join(', ')}${leftOut.length > 10 ? ` and ${leftOut.length - 10} more` : ''}. Commit and push them if your teammate needs them.`);
       if (patch && redact(patch).count) warnings.push('Your uncommitted changes seem to contain a key or password, so the patch was left out.');
       else if (patch.length > 5 * MB) warnings.push('Your uncommitted changes are too large to attach. Commit and push them.');
       else if (patch) {
         files.push({ name: 'uncommitted.patch', data: Buffer.from(patch).toString('base64') });
-        lines.push(`- Those edits are attached as \`uncommitted.patch\`. Apply with \`git apply\` on commit ${state.commit.split(' ')[0]}. If you have edits of your own to the same files, commit them first, then use \`git apply --3way\` and settle any conflicts it marks.`);
+        const where = state.commit ? `on commit ${state.commit.split(' ')[0]}` : 'in an empty repo';
+        lines.push(`- Those edits are attached as \`uncommitted.patch\`. Apply with \`git apply\` ${where}. If you have edits of your own to the same files, commit them first, then use \`git apply --3way\` and settle any conflicts it marks.`);
+        if (added.length) lines.push(`- The patch also creates these new files: ${added.slice(0, 40).map((f) => `\`${f}\``).join(', ')}${added.length > 40 ? ` and ${added.length - 40} more` : ''}`);
       }
-      const untracked = git(root, 'ls-files', '--others', '--exclude-standard').trim();
-      if (untracked) warnings.push('New files that were never added to git are listed but not attached. Commit them, or attach them yourself.');
     }
     section('Code', lines.join('\n'));
   }

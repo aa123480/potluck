@@ -90,8 +90,8 @@ Out of usage? Keep your agent's window open and choose **Pack up my session** in
 
     node ~/.potluck/potluck.mjs share --out --part "ben=finish the login form" --part "cy=write the tests"
 
-It sends your first request, the recent conversation, edited files, plan, branch and uncommitted changes. You see a
-preview first. If you still have usage, just ask your agent to "share this with Ben using Potluck"; its own summary is
+It sends your first request, the recent conversation, edited files, plan, branch and uncommitted changes. That includes
+new files git doesn't know about yet, but not ones that look like they hold secrets. You see a preview first. If you still have usage, just ask your agent to "share this with Ben using Potluck"; its own summary is
 usually better.
 
 To pick up, ask your agent to "get my Potluck handoff and continue with my part", or run
