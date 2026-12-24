@@ -1,7 +1,7 @@
 {
   "name": "potluck-widget",
   "productName": "Potluck Widget",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Shows your Claude usage on your desktop, and hands your session to your Potluck team when it runs out.",
   "author": "aa123480",
   "main": "src/main/main.js",

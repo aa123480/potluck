@@ -567,7 +567,7 @@ async function serveMcp(dir) {
         const client = String(m.params?.clientInfo?.name ?? '').toLowerCase();
         room.agent = ['claude', 'codex', 'gemini', 'copilot', 'cursor'].find((n) => client.includes(n));
         if (room.agent) room.call('PATCH', '/api/me', { agent: room.agent }).catch(() => {}); // move to that AI's island
-        return { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'potluck', version: '0.5.0' }, instructions: 'Potluck passes context between teammates in this project. When the user mentions their team, a handoff or continuing someone\'s work, start with team_status.' };
+        return { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'potluck', version: '0.5.1' }, instructions: 'Potluck passes context between teammates in this project. When the user mentions their team, a handoff or continuing someone\'s work, start with team_status.' };
       }
       if (m.method === 'ping') return {};
       if (m.method === 'tools/list') return { tools: TOOLS };
