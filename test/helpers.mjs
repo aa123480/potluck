@@ -6,11 +6,13 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { createPotluck } from '../server.mjs';
 import { readEvents } from '../public/potluck.mjs';
+import { newKey } from '../public/seal.mjs';
 
 export const CLI = fileURLToPath(new URL('../public/potluck.mjs', import.meta.url));
 export const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' });
 
-export async function setup(t) {
+export async function setup(t, { encrypted = false } = {}) {
+  const key = encrypted ? newKey() : '';
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'potluck-test-')));
   const options = { dataDir: join(dir, 'data') };
   let app = createPotluck(options);
@@ -30,10 +32,10 @@ export async function setup(t) {
     const res = await fetch(`${base}/api/events`, { headers: { Authorization: `Bearer ${token}` }, signal: abort.signal });
     for await (const e of readEvents(res.body)) { abort.abort(); return e; }
   };
-  const ana = await api('POST', '/api/rooms', { name: 'Hack', memberName: 'Ana', goal: 'Ship it' });
+  const ana = await api('POST', '/api/rooms', { name: 'Hack', memberName: 'Ana', goal: 'Ship it', encrypted });
   const ben = await api('POST', `/api/rooms/${ana.code}/join`, { memberName: 'Ben' });
   const cy = await api('POST', `/api/rooms/${ana.code}/join`, { memberName: 'Cy' });
-  return { dir, base, api, snap, ana, ben, cy, restart: async () => { await app.close(); app = createPotluck(options); await listen(port); } };
+  return { dir, base, key, api, snap, ana, ben, cy, restart: async () => { await app.close(); app = createPotluck(options); await listen(port); } };
 }
 /** One person's laptop: own checkout, own config folders. */
 export function laptop(s, name) {
@@ -49,7 +51,7 @@ export function laptop(s, name) {
     child.stderr.on('data', (d) => { out += d; });
     child.on('close', (status) => done({ status, out }));
   });
-  const join_ = async (who, ...flags) => { const r = await run('join', s.base, (await s.api('POST', '/api/pair', {}, who.token)).pair, ...flags); assert.equal(r.status, 0, r.out); };
+  const join_ = async (who, ...flags) => { const r = await run('join', s.base, (await s.api('POST', '/api/pair', {}, who.token)).pair + (s.key && `.${s.key}`), ...flags); assert.equal(r.status, 0, r.out); };
   return { root, project, env, run, join: join_ };
 }
 export const jsonl = (rows) => rows.map((r) => JSON.stringify(r)).join('\n');

@@ -1,9 +1,13 @@
 {
   "name": "potluck",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "Hand your AI agent's context to a teammate's agent.",
+  "license": "MIT",
+  "repository": "github:aa123480/potluck",
+  "bin": { "potluck": "bin/potluck.mjs" },
+  "files": ["bin", "public", "server.mjs"],
   "engines": { "node": ">=22" },
   "scripts": {
     "start": "node server.mjs",

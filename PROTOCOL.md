@@ -7,7 +7,7 @@ No agent is ever run on someone else's behalf, and no provider login leaves anyo
 Node >= 22, built-ins only. JSON bodies. `Authorization: Bearer <token>`. Errors are non-2xx with `{ error }`.
 
 ```
-Room    { code, name, goal, repo }
+Room    { code, name, goal, repo, encrypted }
 Member  { id, name, handle, seat: 0-7, online, linked, agent: "claude"|"codex"|"gemini"|"copilot"|"cursor"|"other"|"",
           working, widget, outOfUsage, usage: { pct: 0-100, resetsAt: ms|null } | null, git: { branch, commit, ahead, changed: [path] } | null, seenAt }
 Message { id, ts, from: memberId|null, kind: "chat"|"system", via: "web"|"agent", text }
@@ -43,6 +43,22 @@ Packet  { body: markdown, files: [{ name, data: base64 }] }
 The lifeboat: `POST /api/pack` sends `{ type: "pack", id }` to your agent session, or to your widget if none is open. Its answer goes only to your own browser
 tabs as `{ type: "packed", id, draft }`, is not stored, and reaches the team only if you then send it as a handoff. A computer
 refuses unless it was connected with `--lifeboat`.
+
+## Encrypted rooms
+
+A room made with `encrypted: true` accepts no private content in the clear. A sealed value is `"e1." + base64url(iv ‖
+AES-256-GCM ciphertext)` of JSON, with `"<room code>:<kind>"` as additional data. The key never reaches the relay: it
+is the part after the dot in `#join=CODE.KEY` and in `join <server> PAIR.KEY`.
+
+| Call | Body | Sealed JSON (kind) |
+|---|---|---|
+| `POST /api/messages` | `{ sealed }` | `{ text }` (`message`) |
+| `PATCH /api/me` | `{ git: { sealed } }` | the git object (`git`) |
+| `POST /api/handoffs` | `{ to: [{ member, part }], agent?, auto?, sealed: { head, packet } }` | `head` `{ ref, title, branch, commit, size, files }` (`handoff`), `packet` `{ ref, body, files }` (`packet`), each `part` `{ ref, text }` (`part`) |
+| `POST /api/pack/:id` | `{ sealed }` | the draft, or `{ error }` (`draft`) |
+
+`ref` is random and the same in every piece of one handoff. Clients that hold a key ignore anything unsealed except
+the relay's own system messages. The relay's answers carry `sealed`, `head` and `packet.sealed` back unchanged.
 
 Limits: 8 people per room, 12 MB per handoff, 100 MB per room. Everyone in a room can open every handoff.
 

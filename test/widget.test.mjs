@@ -5,6 +5,7 @@ import { existsSync, readFileSync, readdirSync, utimesSync, writeFileSync } from
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { splitPlan } from '../widget/src/harbor.mjs';
+import { openResponse, sealRequest } from '../public/seal.mjs';
 import { claudeLog, git, laptop, setup } from './helpers.mjs';
 
 const HARBOR = fileURLToPath(new URL('../widget/src/harbor.mjs', import.meta.url));
@@ -24,8 +25,8 @@ function widget(t, pc, extra) {
   return w;
 }
 const team = (w) => w.state?.teams[0];
-async function start(t, extra) {
-  const s = await setup(t);
+async function start(t, extra, options) {
+  const s = await setup(t, options);
   const a = laptop(s, 'ana');
   writeFileSync(join(a.project, 'login.js'), 'old\n');
   git(a.project, 'add', '.');
@@ -34,7 +35,7 @@ async function start(t, extra) {
   claudeLog(a);
   const w = widget(t, a, extra);
   const { pair } = await s.api('POST', '/api/pair', {}, s.ana.token);
-  const joined = await w.call('join', { server: s.base, pair, dir: a.project, lifeboat: true });
+  const joined = await w.call('join', { server: s.base, pair: s.key ? `${pair}.${s.key}` : pair, dir: a.project, lifeboat: true });
   assert.match(joined.agentCommand, /^claude mcp add potluck/);
   await until(() => team(w)?.pack && team(w).connected);
   const member = async (name) => (await s.snap(s.cy.token)).members.find((m) => m.name === name);
@@ -149,6 +150,24 @@ test('the lifeboat works through the widget, and incoming context can be picked 
   await s.api('PATCH', '/api/me', { usage: { pct: 5 } }, s.ben.token, 403);
   await s.api('DELETE', '/api/link', null, s.ana.token);
   await until(() => !w.state.teams.length);
+});
+
+test('in an encrypted team the widget sends and receives, and the server sees neither', async (t) => {
+  const { s, a, w } = await start(t, undefined, { encrypted: true });
+  await w.limits(100);
+  await until(() => team(w).sent);
+  const raw = await s.api('GET', '/api/handoffs/1', null, s.ben.token);
+  assert.ok(!JSON.stringify(raw).includes('login page'));
+  const opened = await openResponse(s.key, s.ana.code, 'GET', '/api/handoffs/1', raw);
+  assert.equal(opened.handoff.title, 'Build the login page');
+  assert.equal(opened.handoff.to[0].part, 'Wire the form');
+
+  const sent = await sealRequest(s.key, s.ana.code, 'POST', '/api/handoffs', { title: 'API', body: 'Routes are ready', to: [{ member: 'ana', part: 'add auth' }] });
+  await s.api('POST', '/api/handoffs', sent, s.ben.token);
+  const [h] = await until(() => team(w).incoming.length && team(w).incoming);
+  assert.deepEqual([h.title, h.part], ['API', 'add auth']);
+  const got = await w.call('pickUp', team(w).root, h.id);
+  assert.ok(readFileSync(join(a.project, got.file), 'utf8').includes('Routes are ready'));
 });
 
 test('open steps are shared out in order', () => {

@@ -48,7 +48,7 @@
       <button type="button" class="plain" data-do="to-code">I have an invite code</button>
     </form>
     <form id="code-form" hidden>
-      <label>Invite code <input name="code" maxlength="10" autocapitalize="characters" autocomplete="off" required></label>
+      <label>Invite link or code <input name="code" maxlength="400" autocapitalize="off" autocomplete="off" required></label>
       <button class="primary">Find team</button>
       <button type="button" class="plain" data-do="to-create">Start a new team instead</button>
     </form>
@@ -60,6 +60,7 @@
       <button data-do="invite">Invite</button>
       <button data-do="connect" id="connect-button">Connect my computer</button>
       <button data-do="toggle-out" id="out-button" aria-pressed="false">I’m out of usage</button>
+      <a href="https://github.com/aa123480/potluck/issues/new?template=feedback.md" target="_blank" rel="noopener noreferrer">Feedback</a>
     </nav>
     <p id="offline" role="status" hidden>Reconnecting…</p>
   </header>

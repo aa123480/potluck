@@ -7,13 +7,15 @@ import { networkInterfaces } from 'node:os';
 import { gzipSync } from 'node:zlib';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { safeNames } from './public/seal.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGENTS = ['', 'claude', 'codex', 'gemini', 'copilot', 'cursor', 'other'];
 const agentOf = (value) => (AGENTS.includes(value) ? value : fail(400, 'Unknown AI.'));
 const MB = 1024 * 1024;
 const LIMIT = {
-  rooms: 500, seats: 8, messages: 300, text: 8000, body: 17 * MB, smallBody: 64 * 1024, packet: 12 * MB, roomBytes: 100 * MB,
+  rooms: 500, seats: 8, messages: 300, text: 8000, body: 23 * MB, smallBody: 64 * 1024, packet: 12 * MB, roomBytes: 100 * MB,
+  sealedPacket: 22 * MB, sealedSmall: 60_000, // encrypted 12 MB of attachments grows to about 22 MB
   files: 20, handoffs: 200, pairMs: 15 * 60_000, idleMs: 14 * 86_400_000,
 };
 const TYPES = {
@@ -41,6 +43,12 @@ function repoUrl(value) {
   const url = URL.canParse(value) ? new URL(value) : null;
   if (!url || !['http:', 'https:'].includes(url.protocol)) fail(400, 'Repo URL must start with https://.');
   if (url.username || url.password) fail(400, 'Remove the username or token from the repo URL; everyone in the room can see it.');
+  return value;
+}
+/** Something encrypted by a team member. The server only checks its shape and size. */
+function sealed(value, max, label) {
+  if (typeof value !== 'string' || !/^e1\.[\w-]+$/.test(value)) fail(400, `This team is encrypted, so ${label} must be too. Connect your computer again from the web app to update Potluck.`);
+  if (value.length > max) fail(413, `${label} is too large.`);
   return value;
 }
 function gitState(value) {
@@ -121,7 +129,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
   }
 
   // ---------- views and events ----------
-  const viewRoom = ({ code, name, goal, repo }) => ({ code, name, goal, repo });
+  const viewRoom = ({ code, name, goal, repo, encrypted }) => ({ code, name, goal, repo, encrypted: Boolean(encrypted) });
   const viewHandoff = ({ key, ...h }) => h;
   function viewMember({ web, device, ...m }) {
     const open = [...streams.get(m.id)?.values() ?? []];
@@ -155,8 +163,8 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
     if (!b || b.reset < Date.now()) buckets.set(key, (b = { count: 0, reset: Date.now() + 60_000 }));
     if (++b.count > max) fail(429, 'Too many requests. Wait a minute and try again.');
   }
-  function post(room, from, text, kind = 'chat', via = 'web') {
-    const message = { id: newId(), ts: Date.now(), from: from?.id ?? null, kind, via, text };
+  function post(room, from, text, kind = 'chat', via = 'web', secret) {
+    const message = { id: newId(), ts: Date.now(), from: from?.id ?? null, kind, via, text, ...secret && { sealed: secret } };
     room.messages.push(message);
     if (room.messages.length > LIMIT.messages) room.messages.shift();
     broadcast(room, { type: 'message', message });
@@ -197,16 +205,10 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
 
   function readFiles(value = []) {
     if (!Array.isArray(value) || value.length > LIMIT.files) fail(400, `Attach at most ${LIMIT.files} files.`);
-    const names = new Set();
-    return value.map((f) => {
+    return safeNames(value.map((f) => {
       if (typeof f?.data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(f.data)) fail(400, 'An attached file is malformed.');
-      // Names end up on teammates' disks, so keep them plain on every system.
-      const clean = line(f.name, 300, 'File name').split(/[\\/]/).pop().replace(/[<>:"|?*]/g, '_').replace(/^\.+|[. ]+$/g, '').slice(-100) || 'file';
-      let name = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(clean) ? `_${clean}` : clean;
-      for (let n = 2; names.has(name.toLowerCase()); n++) name = `${n}-${clean}`;
-      names.add(name.toLowerCase());
-      return { name, data: f.data };
-    });
+      return { name: line(f.name, 300, 'File name'), data: f.data };
+    }));
   }
 
   const open = {
@@ -214,7 +216,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
       limit(`create:${ipOf(req)}`, 20);
       const room = {
         code: code(), name: line(body.name, 60, 'Team name'), goal: line(body.goal, 500, 'Goal', false), repo: repoUrl(body.repo),
-        activeAt: Date.now(), nextHandoff: 1, members: [], messages: [], handoffs: [], pairs: [],
+        activeAt: Date.now(), nextHandoff: 1, members: [], messages: [], handoffs: [], pairs: [], encrypted: body.encrypted === true,
       };
       line(body.memberName, 30, 'Your name');
       agentOf(body.agent ?? '');
@@ -225,7 +227,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
     },
     'GET /api/rooms/:id': ({ req, param }) => {
       const room = findRoom(req, param);
-      return { name: room.name, goal: room.goal, members: room.members.map((m) => m.name) };
+      return { name: room.name, goal: room.goal, members: room.members.map((m) => m.name), encrypted: Boolean(room.encrypted) };
     },
     'POST /api/rooms/:id/join': ({ req, param, body }) => addMember(findRoom(req, param), body.memberName, body.agent),
     'POST /api/link': ({ req, body }) => {
@@ -241,7 +243,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
         register(room, member);
         emitMember(room, member);
         system(room, `${member.name} connected their computer.`);
-        return { token, memberId, handle: member.handle, roomName: room.name };
+        return { token, memberId, handle: member.handle, roomName: room.name, code: room.code, encrypted: Boolean(room.encrypted) };
       }
       limit(`miss:${ipOf(req)}`, 40);
       fail(404, 'That code is wrong, used or expired. Get a new one from the web app.');
@@ -280,7 +282,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
       const next = {};
       if ('agent' in body) next.agent = agentOf(body.agent);
       if ('outOfUsage' in body) next.outOfUsage = typeof body.outOfUsage === 'boolean' ? body.outOfUsage : fail(400, 'outOfUsage must be true or false.');
-      if ('git' in body) next.git = gitState(body.git);
+      if ('git' in body) next.git = room.encrypted && body.git ? { sealed: sealed(body.git.sealed, LIMIT.sealedSmall, 'your git state') } : gitState(body.git);
       if ('usage' in body) {
         const level = usageLevel(body.usage);
         if (!device) fail(403, 'Usage comes from the widget.');
@@ -302,10 +304,10 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
       packing.set(id, { memberId: me.id, expiresAt: Date.now() + 60_000 });
       return { id };
     },
-    'POST /api/pack/:id': ({ me, device, param, body }) => {
+    'POST /api/pack/:id': ({ room, me, device, param, body }) => {
       if (!device || packing.get(param)?.memberId !== me.id) fail(404, 'That request has expired.');
       packing.delete(param);
-      const draft = body.error ? { error: line(body.error, 1000, 'Error') } : {
+      const draft = room.encrypted ? { sealed: sealed(body.sealed, LIMIT.sealedPacket, 'the packed session') } : body.error ? { error: line(body.error, 1000, 'Error') } : {
         title: line(body.title, 120, 'Title'), body: typeof body.body === 'string' ? body.body : '', files: readFiles(body.files),
         agent: agentOf(body.agent ?? ''), branch: line(body.branch, 200, 'Branch', false), commit: line(body.commit, 200, 'Commit', false),
         warnings: (Array.isArray(body.warnings) ? body.warnings : []).slice(0, 10).map((w) => line(w, 300, 'Warning', false)),
@@ -315,13 +317,18 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
     },
     'POST /api/messages': ({ room, me, body, device }) => {
       limit(`msg:${me.id}`, 60);
+      const via = device ? 'agent' : 'web';
+      if (room.encrypted) return post(room, me, '', 'chat', via, sealed(body.sealed, LIMIT.sealedSmall, 'a message'));
       if (typeof body.text !== 'string' || !body.text.trim()) fail(400, 'Write a message first.');
       if (body.text.length > LIMIT.text) fail(400, `That message is too long (max ${LIMIT.text} characters).`);
-      return post(room, me, body.text.trim(), 'chat', device ? 'agent' : 'web');
+      return post(room, me, body.text.trim(), 'chat', via);
     },
     'POST /api/handoffs': ({ room, me, body }) => {
       limit(`handoff:${me.id}`, 20);
-      if (typeof body.body !== 'string' || !body.body.trim()) fail(400, 'The handoff has no context in it.');
+      const secret = room.encrypted && {
+        head: sealed(body.sealed?.head, LIMIT.sealedSmall, 'a handoff'), packet: sealed(body.sealed?.packet, LIMIT.sealedPacket, 'a handoff'),
+      };
+      if (!secret && (typeof body.body !== 'string' || !body.body.trim())) fail(400, 'The handoff has no context in it.');
       if (!Array.isArray(body.to) || !body.to.length) fail(400, 'Choose who this is for.');
       const to = new Map();
       for (const t of body.to) {
@@ -329,23 +336,25 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
         const member = room.members.find((m) => m.id === wanted || m.handle === wanted.toLowerCase());
         if (!member) fail(400, `Nobody here is called "${line(wanted, 40, 'Recipient', false)}". People: ${room.members.map((m) => m.handle).join(', ')}.`);
         if (member === me) fail(400, 'You cannot send a handoff to yourself.');
-        to.set(member.id, { member: member.id, part: typeof t.part === 'string' ? t.part.trim().slice(0, 1000) : '', status: 'waiting', ts: Date.now() });
+        const part = secret ? (t.part ? sealed(t.part, 9000, 'a part') : '') : typeof t.part === 'string' ? t.part.trim().slice(0, 1000) : '';
+        to.set(member.id, { member: member.id, part, status: 'waiting', ts: Date.now() });
       }
-      const files = readFiles(body.files);
+      const files = secret ? [] : readFiles(body.files);
       const listed = files.map((f) => ({ name: f.name, size: Math.floor(f.data.length * 3 / 4) }));
-      const size = Buffer.byteLength(body.body) + listed.reduce((n, f) => n + f.size, 0);
-      if (size > LIMIT.packet) fail(413, 'That handoff is over 12 MB. Push large files to the repo instead.');
+      const size = secret ? secret.head.length + secret.packet.length : Buffer.byteLength(body.body) + listed.reduce((n, f) => n + f.size, 0);
+      if (!secret && size > LIMIT.packet) fail(413, 'That handoff is over 12 MB. Push large files to the repo instead.');
       const stored = [...rooms.values()].reduce((n, r) => n + r.handoffs.reduce((m, h) => m + h.size, 0), 0);
       if (stored + size > maxBytes) fail(507, 'This Potluck server is out of space. Delete old handoffs or tell whoever runs it.');
       if (room.handoffs.length >= LIMIT.handoffs || size + room.handoffs.reduce((n, h) => n + h.size, 0) > LIMIT.roomBytes) {
         fail(413, 'This team is out of storage. Delete some old handoffs first.');
       }
       const handoff = {
-        id: room.nextHandoff, key: newId(), ts: Date.now(), from: me.id, title: line(body.title, 120, 'Title'),
-        agent: AGENTS.includes(body.agent) ? body.agent : '', branch: line(body.branch, 200, 'Branch', false),
-        commit: line(body.commit, 200, 'Commit', false), auto: body.auto === true, size, files: listed, to: [...to.values()],
+        id: room.nextHandoff, key: newId(), ts: Date.now(), from: me.id, title: secret ? '' : line(body.title, 120, 'Title'),
+        agent: AGENTS.includes(body.agent) ? body.agent : '', branch: secret ? '' : line(body.branch, 200, 'Branch', false),
+        commit: secret ? '' : line(body.commit, 200, 'Commit', false), auto: body.auto === true, size, files: listed, to: [...to.values()],
+        ...secret && { head: secret.head },
       };
-      putPacket(handoff.key, { body: body.body, files });
+      putPacket(handoff.key, secret ? { sealed: secret.packet } : { body: body.body, files });
       room.nextHandoff++;
       room.handoffs.push(handoff);
       broadcast(room, { type: 'handoff', handoff: viewHandoff(handoff) });
@@ -477,7 +486,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
   };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+export function start() {
   const port = Number(process.env.PORT ?? 4321);
   const host = process.env.HOST ?? '0.0.0.0';
   const maxMb = Number(process.env.POTLUCK_MAX_MB ?? 2048);
@@ -497,3 +506,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => { await app.close(); process.exit(0); });
 }
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) start();

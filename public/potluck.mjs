@@ -10,6 +10,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { openEvent, openResponse, sealRequest } from './seal.mjs';
 
 export const HOME = process.env.POTLUCK_HOME ?? path.join(homedir(), '.potluck');
 const CONFIG = path.join(HOME, 'projects.json');
@@ -30,6 +31,7 @@ const HELP = `Potluck: hand your agent's context to a teammate's agent.
   say <text>             post a message
   status                 who is here and which handoffs are open
   mcp                    run as an MCP server, so your agent can do all of this itself
+  serve                  host your own Potluck server (with npx or a clone, not the downloaded file)
 `;
 export class Stop extends Error {}
 const MB = 1024 * 1024;
@@ -46,8 +48,17 @@ export function connect(dir) {
   const root = projectRoot(dir);
   const seat = readConfig()[root];
   if (!seat) throw new Stop(`This folder is not connected to a team yet: ${root}\nOpen the web app, choose "Connect my computer" and run the command it shows.`);
-  const call = (method, url, body) => request(seat.server, method, url, body, seat.token);
-  return { root, call, ...seat };
+  const { key, code } = seat;
+  const call = async (method, url, body) => {
+    if (!key) return request(seat.server, method, url, body, seat.token);
+    const locked = async (step) => { try { return await step(); } catch (e) { throw new Stop(e.message); } };
+    const sent = body === undefined ? body : await locked(() => sealRequest(key, code, method, url, body));
+    const value = await request(seat.server, method, url, sent, seat.token);
+    return locked(() => openResponse(key, code, method, url, value));
+  };
+  /** Make a live event readable. */
+  const open = async (event) => (key ? openEvent(key, code, event) : event);
+  return { root, call, open, ...seat };
 }
 async function request(server, method, url, body, token) {
   let res;
@@ -84,7 +95,11 @@ async function snapshot(room) {
   const res = await fetch(`${room.server}/api/events`, { headers: { Authorization: `Bearer ${room.token}` }, signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]) })
     .catch(() => { throw new Stop(`Could not reach ${room.server}.`); });
   if (!res.ok) throw new Stop('This computer was disconnected from the team. Connect it again from the web app.');
-  for await (const event of readEvents(res.body)) { abort.abort(); return event; }
+  for await (const event of readEvents(res.body)) {
+    abort.abort();
+    if (event.room.encrypted && !room.key) throw new Stop('This team is encrypted and this computer has no key. Connect it again from the web app.');
+    return room.open(event);
+  }
 }
 
 // ---------- reading a session log without any AI ----------
@@ -455,11 +470,15 @@ export async function joinTeam(server, pair, dir, { lifeboat = false } = {}) {
   if (!URL.canParse(server) || !/^https?:$/.test(new URL(server).protocol)) throw new Stop('The server must be a full address such as https://example.com.');
   server = new URL(server).origin;
   const root = projectRoot(dir);
-  const { token, handle, roomName } = await request(server, 'POST', '/api/link', { pair });
+  const [once, key] = String(pair).split('.'); // the second half is the team's key, which the server never sees
+  if (key !== undefined && !/^[\w-]{43}$/.test(key)) throw new Stop('That code is cut off. Copy the whole line from the web app.');
+  const { token, handle, roomName, code, encrypted } = await request(server, 'POST', '/api/link', { pair: once });
+  if (encrypted && !key) throw new Stop('This team is encrypted and that code has no key. Get a new line from the web app and copy all of it.');
   mkdirSync(HOME, { recursive: true, mode: 0o700 });
-  writeFileSync(CONFIG, JSON.stringify({ ...readConfig(), [root]: { server, token, handle, lifeboat } }, null, 2), { mode: 0o600 });
+  writeFileSync(CONFIG, JSON.stringify({ ...readConfig(), [root]: { server, token, handle, lifeboat, ...encrypted && { code, key } } }, null, 2), { mode: 0o600 });
   const self = path.join(HOME, 'potluck.mjs');
-  if (!samePath(fileURLToPath(import.meta.url), self)) copyFileSync(fileURLToPath(import.meta.url), self);
+  const source = path.dirname(fileURLToPath(import.meta.url));
+  if (!samePath(source, HOME)) for (const name of ['potluck.mjs', 'seal.mjs']) copyFileSync(path.join(source, name), path.join(HOME, name));
   return { server, root, handle, roomName, self };
 }
 
@@ -567,7 +586,7 @@ async function serveMcp(dir) {
         const client = String(m.params?.clientInfo?.name ?? '').toLowerCase();
         room.agent = ['claude', 'codex', 'gemini', 'copilot', 'cursor'].find((n) => client.includes(n));
         if (room.agent) room.call('PATCH', '/api/me', { agent: room.agent }).catch(() => {}); // move to that AI's island
-        return { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'potluck', version: '0.5.1' }, instructions: 'Potluck passes context between teammates in this project. When the user mentions their team, a handoff or continuing someone\'s work, start with team_status.' };
+        return { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'potluck', version: '0.6.0' }, instructions: 'Potluck passes context between teammates in this project. When the user mentions their team, a handoff or continuing someone\'s work, start with team_status.' };
       }
       if (m.method === 'ping') return {};
       if (m.method === 'tools/list') return { tools: TOOLS };
@@ -643,7 +662,6 @@ async function main() {
   await commands[name]({ values, args, dir: values.dir });
   process.exitCode = 0;
 }
+export const run = () => main().catch((e) => { console.error(e instanceof Stop ? e.message : e); process.exit(1); });
 const started = () => { try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } };
-if (started()) {
-  main().catch((e) => { console.error(e instanceof Stop ? e.message : e); process.exit(1); });
-}
+if (started()) run();

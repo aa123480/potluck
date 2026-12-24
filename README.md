@@ -23,7 +23,9 @@ Reading a handoff does use the receiver's tokens, like any other text their agen
 
 Node 22 or newer, nothing to install:
 
-    npm start
+    npx -y github:aa123480/potluck serve
+
+or, from a copy of this repo, `npm start`.
 
 Open the printed address, create an island and send your team the invite link. Teammates must be able to reach that
 address: use the "Same network" one, or put an HTTPS tunnel in front of port 4321 (campus Wi-Fi often blocks direct
@@ -50,6 +52,10 @@ process between requests, such as Vercel functions, will not work: Potluck keeps
 
 In the web app choose **Connect my computer** and run the two lines in your project folder. The second one prints the
 line that adds Potluck to Claude Code, Codex, Gemini CLI or Copilot CLI.
+
+To run the tool from GitHub and not from the server you are joining, use one line instead (needs git):
+
+    npx -y github:aa123480/potluck join https://the-server CODE
 
 ## The widget
 
@@ -101,12 +107,14 @@ To pick up, ask your agent to "get my Potluck handoff and continue with my part"
 
 - Code still travels through GitHub. Potluck warns you about commits you have not pushed.
 - Everyone on the island can read every handoff. Anyone with the invite link can join.
+- Teams started over `https` are end-to-end encrypted. The key is the end of the invite link, so send all of it.
+  [SECURITY.md](SECURITY.md) says what the server can still see.
 - Common key and password formats are removed, but that cannot catch everything. Read the preview.
 - Tool output is never included. Files such as `.env` and private keys are refused.
 - While your agent is open, teammates see your branch and the names of files you are changing.
 - The server keeps rooms in `data/` and deletes them after 14 days without activity.
-- **Pack up my session** lets the server ask your computer for its last session, so whoever runs the server must be someone
-  you trust. Connect without `--lifeboat` to turn it off; the `share` command always works.
+- **Pack up my session** lets the web page ask your computer for its last session, and the server supplies that page, so
+  whoever runs the server must be someone you trust. Connect without `--lifeboat` to turn it off; `share` always works.
 - Session logs are private formats and may change. Without one, Potluck still sends git state and your note.
 
 ## What has been tested
@@ -117,6 +125,9 @@ To pick up, ask your agent to "get my Potluck handoff and continue with my part"
 | Codex | real run (Windows and macOS) | real log (macOS) |
 | Copilot CLI | not yet | sample log, modelled on a real one |
 | Gemini CLI | not yet | sample log, from its source code |
+
+Encryption is covered by the tests and by a run with two browsers and the commands the page shows. It has not had an
+independent security review.
 
 The widget's full path, from joining to an automatic handoff, is tested in a packaged Linux build with made-up usage numbers.
 Spotting a usage limit is tested with sample log entries, not a real limit. If it misses one, press **I'm out of usage**.
@@ -133,5 +144,13 @@ made or endorsed by any of them.
 
 [Coopagents](https://github.com/Weichenleeeee123/coopagents) lets teammates' agents talk to each other directly through
 MCP, with the agents writing the messages. Potluck's focus is the moment an agent can no longer write anything.
+
+## Feedback
+
+Tried it? [Tell us how it went](https://github.com/aa123480/potluck/issues/new?template=feedback.md), good or bad.
+
+## License
+
+[MIT](LICENSE). The widget in `widget/` is [Apache-2.0](widget/LICENSE). Bundled three.js is MIT, copyright its authors.
 
 `npm test` runs the tests. The widget lives in `widget/` and uses the same `public/potluck.mjs` as the command line. [PROTOCOL.md](PROTOCOL.md) describes the API.

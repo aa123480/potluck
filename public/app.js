@@ -1,4 +1,5 @@
 import { createIsland, islandName, islandOf, seatColor } from './island.js';
+import { canSeal, newKey, openEvent, openResponse, sealRequest } from './seal.mjs';
 
 const $ = (s) => document.querySelector(s);
 const island = createIsland($('#island'), $('#labels'));
@@ -20,6 +21,8 @@ function h(tag, props = {}, ...children) {
 const store = {
   get(code) { try { return localStorage.getItem(`potluck:${code}`); } catch { return null; } },
   set(code, token) { try { token ? localStorage.setItem(`potluck:${code}`, token) : localStorage.removeItem(`potluck:${code}`); } catch { /* private window */ } },
+  key(code) { try { return localStorage.getItem(`potluck-key:${code}`) ?? ''; } catch { return ''; } },
+  setKey(code, key) { try { if (key) localStorage.setItem(`potluck-key:${code}`, key); } catch { /* private window */ } },
 };
 let toastTimer;
 function toast(text) { clearTimeout(toastTimer); $('#toast').textContent = text; toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 5000); }
@@ -27,18 +30,19 @@ async function copy(text, done = 'Copied') { try { await navigator.clipboard.wri
 const time = (ts) => { const d = new Date(ts); return d.toLocaleString([], { hour: '2-digit', minute: '2-digit', ...(d.toDateString() !== new Date().toDateString() && { month: 'short', day: 'numeric' }) }); };
 const size = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
-let session = null; // { code, token, abort }
+let session = null; // { code, token, key, abort }
 let state = null;
 async function api(method, path, body) {
   let res;
   const used = session;
+  const sent = used?.key && body !== undefined ? await sealRequest(used.key, used.code, method, path, body) : body;
   try {
-    res = await fetch(path, { method, body: body && JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...(used && { Authorization: `Bearer ${used.token}` }) } });
+    res = await fetch(path, { method, body: sent && JSON.stringify(sent), headers: { 'Content-Type': 'application/json', ...(used && { Authorization: `Bearer ${used.token}` }) } });
   } catch { throw new Error('Could not reach the server. Check your connection.'); }
   const value = await res.json().catch(() => ({}));
   if (res.status === 401 && used && used === session) leave('You are no longer connected to this island. Join again to continue.');
   if (!res.ok) throw new Error(value.error ?? 'Something went wrong.');
-  return value;
+  return used?.key ? openResponse(used.key, used.code, method, path, value) : value;
 }
 const attempt = (action) => async (...args) => { try { return await action(...args); } catch (e) { toast(e.message); } };
 
@@ -65,23 +69,29 @@ function leave(error) {
   route(error);
 }
 async function route(error) {
-  const [, kind, raw] = location.hash.match(/^#(join|room)=([\w]{1,20})$/) ?? [];
+  const [, kind, raw, linkKey] = location.hash.match(/^#(join|room)=([A-Za-z0-9]{1,20})(?:\.([\w-]{43}))?$/) ?? [];
   const code = raw?.toUpperCase();
+  if (linkKey) store.setKey(code, linkKey);
+  const key = linkKey ?? (code ? store.key(code) : '');
   if (session && session.code === code) return;
   if (session) { session.abort.abort(); session = state = null; }
   if (!code) return showStart('create', undefined, error);
   const token = store.get(code);
-  if (token) return enter(code, token);
+  if (token) return enter(code, token, key);
   try {
     const room = await api('GET', `/api/rooms/${code}`);
+    if (room.encrypted && !canSeal()) return showStart('code', undefined, 'This team is encrypted. Open its https link to join.');
+    if (room.encrypted && !key) return showStart('code', undefined, 'This team is encrypted. Paste the whole invite link, not just the code.');
     showStart('join', `Join ${room.members.join(', ')} on “${room.name}”.`, error);
-    $('#join-form').dataset.code = code;
+    Object.assign($('#join-form').dataset, { code, key: room.encrypted ? key : '' });
   } catch (e) { showStart('code', undefined, e.message); }
 }
-function enter(code, token) {
-  session = { code, token, abort: new AbortController() };
+function enter(code, token, key = '') {
+  session = { code, token, key, abort: new AbortController() };
   store.set(code, token);
-  if (location.hash !== `#room=${code}`) history.pushState(null, '', `#room=${code}`);
+  store.setKey(code, key);
+  // Replace a link that carries the key, so the key does not stay in the address bar.
+  if (location.hash !== `#room=${code}`) history[location.hash.includes('.') ? 'replaceState' : 'pushState'](null, '', `#room=${code}`);
   $('#start').hidden = true;
   document.body.dataset.screen = 'room';
   for (const s of ['#hud', '#panel']) $(s).hidden = false;
@@ -96,9 +106,17 @@ function onSubmit(form, action) {
     button.disabled = false;
   });
 }
-onSubmit('#create-form', async (data) => { const r = await api('POST', '/api/rooms', data); enter(r.code, r.token); });
-onSubmit('#join-form', async (data, form) => { const r = await api('POST', `/api/rooms/${form.dataset.code}/join`, data); enter(r.code, r.token); });
-onSubmit('#code-form', async ({ code }) => { location.hash = `join=${code.trim().toUpperCase()}`; });
+onSubmit('#create-form', async (data) => {
+  const key = canSeal() ? newKey() : '';
+  const r = await api('POST', '/api/rooms', { ...data, encrypted: Boolean(key) });
+  enter(r.code, r.token, key);
+});
+onSubmit('#join-form', async (data, form) => { const r = await api('POST', `/api/rooms/${form.dataset.code}/join`, data); enter(r.code, r.token, form.dataset.key); });
+onSubmit('#code-form', async ({ code }) => {
+  const pasted = code.match(/#(?:join|room)=([A-Za-z0-9]+(?:\.[\w-]{43})?)/)?.[1];
+  const hash = `#join=${pasted ?? code.trim().toUpperCase()}`;
+  if (location.hash === hash) await route(); else location.hash = hash;
+});
 
 // ---------- live updates ----------
 async function* readEvents(body) {
@@ -129,7 +147,14 @@ async function stream(mine) {
         if (session !== mine) return;
         wait = 500;
         $('#offline').hidden = true;
-        apply(event);
+        if (event.type === 'snapshot' && event.room.encrypted && !mine.key) {
+          mine.abort.abort();
+          session = null;
+          return showStart('code', undefined, 'This team is encrypted. Paste the whole invite link to read it.');
+        }
+        const readable = mine.key ? await openEvent(mine.key, mine.code, event) : event;
+        if (session !== mine) return;
+        apply(readable);
       }
     } catch { /* retry below */ }
     if (session !== mine) return;
@@ -284,6 +309,7 @@ function renderTeam() {
       ['claude', 'codex', 'gemini', 'copilot', 'other'].map((k) => h('option', { value: k, selected: k === islandOf(m.agent) }, islandName(k))))) : h('p', {}, islandName(m.agent)),
     m.git && h('p', {}, `On ${m.git.branch || 'a detached commit'}${m.git.ahead ? `, ${m.git.ahead} commit${m.git.ahead > 1 ? 's' : ''} not pushed` : ''}`),
     m.git?.changed.length > 0 && h('ul', { class: 'files' }, m.git.changed.slice(0, 8).map((f) => h('li', {}, f)), m.git.changed.length > 8 && h('li', {}, `and ${m.git.changed.length - 8} more`)))),
+  h('p', { class: state.room.encrypted ? 'meta' : 'warn' }, state.room.encrypted ? 'Encrypted: the server cannot read handoffs, messages or file names.' : 'Not encrypted: whoever runs this server can read what you share.'),
   h('button', { onclick: editRoom }, 'Edit team details'));
 }
 const tabs = [...document.querySelectorAll('[role=tab]')];
@@ -325,10 +351,11 @@ const actions = {
   'to-create': () => { history.replaceState(null, '', location.pathname); showStart('create'); },
   'to-code': () => showStart('code'),
   invite() {
-    const link = `${origin}/#join=${session.code}`;
+    const link = `${origin}/#join=${session.code}${session.key ? `.${session.key}` : ''}`;
     const local = ['localhost', '127.0.0.1'].includes(location.hostname);
     showDialog('Invite your team', local && h('p', { class: 'warn' }, 'This link only works on this computer. Open Potluck through the network address printed where you started it, or an HTTPS tunnel, then invite from there.'),
-      h('p', {}, 'Anyone with this link can join and read everything shared here. There is room for 8.'), command(link));
+      h('p', {}, 'Anyone with this link can join and read everything shared here. There is room for 8.'),
+      session.key ? h('p', {}, 'Send all of it: the end of the link is your team’s key.') : h('p', { class: 'warn' }, 'This team is not encrypted. Start a new one from an https address to encrypt it.'), command(link));
   },
   connect: attempt(async () => {
     if (me().linked) {
@@ -377,16 +404,19 @@ function sendDialog(draft) {
 }
 async function link() {
   const { pair } = await api('POST', '/api/pair');
-  const join = (boat) => `node "$HOME/potluck.mjs" join ${origin} ${pair}${boat ? ' --lifeboat' : ''}`;
+  const invite = `${pair}${session.key ? `.${session.key}` : ''}`;
+  const join = (boat) => `node "$HOME/.potluck/potluck.mjs" join ${origin} ${invite}${boat ? ' --lifeboat' : ''}`;
+  const file = (name) => `-o "$HOME/.potluck/${name}" ${origin}/${name}`;
   const second = h('div', {}, command(join(true)));
   let boat = true;
-  const inWidget = () => { location.href = `potluck://join?server=${encodeURIComponent(origin)}&pair=${pair}${boat ? '&lifeboat=1' : ''}`; };
+  const inWidget = () => { location.href = `potluck://join?server=${encodeURIComponent(origin)}&pair=${invite}${boat ? '&lifeboat=1' : ''}`; };
   showDialog('Connect my computer',
     h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: inWidget }, 'Open in the Potluck widget')),
     h('p', {}, 'The widget shows your Claude usage on your desktop and hands your session over when it runs out. No widget? Run both lines in your project folder. You need Node 22 or newer.'),
-    command(`${windows ? 'curl.exe' : 'curl'} -fsSL ${origin}/potluck.mjs -o "$HOME/potluck.mjs"`), second,
+    command(`${windows ? 'curl.exe' : 'curl'} -fsSL --create-dirs ${file('potluck.mjs')} ${file('seal.mjs')}`), second,
     h('label', { class: 'tick' }, h('input', { type: 'checkbox', checked: true, onchange: (e) => { boat = e.target.checked; second.replaceChildren(command(join(boat))); } }), 'Let me pack up my session from this page when my usage runs out'),
-    h('p', {}, 'Leave that off if you don’t trust whoever runs this Potluck server: the packed session passes through it for you to review.'),
+    h('p', {}, session.key ? 'The packed session is encrypted on its way to you. The join line holds your team’s key, so don’t post it anywhere.' : 'Leave that off if you don’t trust whoever runs this Potluck server: the packed session passes through it for you to review.'),
+    h('details', {}, h('summary', {}, 'Get Potluck from GitHub instead of this server'), command(`npx -y github:aa123480/potluck join ${origin} ${invite}`)),
     h('p', {}, 'The second line prints how to add Potluck to Claude Code, Codex, Gemini or Copilot. The code works once, for 15 minutes.'),
     h('p', {}, 'Your AI login stays on your computer. While your agent is open, teammates can see your branch and the names of files you’re changing.'));
 }

@@ -100,7 +100,7 @@ export class Harbor {
         if (res.ok) for await (const event of core.readEvents(res.body)) {
           wait = 1000;
           seat.connected = true;
-          this.receive(seat, event);
+          this.receive(seat, await seat.room.open(event));
         }
       } catch { /* reconnect below */ }
       if (signal.aborted) return;

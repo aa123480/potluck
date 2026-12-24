@@ -62,10 +62,10 @@ function parseInvite(text) {
     const q = new URL(s).searchParams;
     [server, pair, lifeboat] = [q.get('server'), q.get('pair'), q.get('lifeboat') === '1'];
   } else {
-    [, server, pair] = s.match(/\bjoin\s+(https?:\/\/\S+)\s+(\w+)/i) || [];
+    [, server, pair] = s.match(/\bjoin\s+(https?:\/\/\S+)\s+([\w.-]+)/i) || [];
     lifeboat = /--lifeboat\b/.test(s);
   }
-  if (!server || !URL.canParse(server) || !/^https?:$/.test(new URL(server).protocol) || !/^\w{4,20}$/.test(pair || '')) return null;
+  if (!server || !URL.canParse(server) || !/^https?:$/.test(new URL(server).protocol) || !/^\w{4,20}(\.[\w-]{43})?$/.test(pair || '')) return null;
   return { server: new URL(server).origin, pair, lifeboat };
 }
 

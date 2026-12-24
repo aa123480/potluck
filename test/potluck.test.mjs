@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { createPotluck } from '../server.mjs';
+import { newKey, openEvent, openResponse, seal, sealRequest } from '../public/seal.mjs';
 import { readEvents, redact, trimTurns } from '../public/potluck.mjs';
 import { CLI, claudeLog, git, jsonl, laptop, setup } from './helpers.mjs';
 
@@ -364,4 +367,88 @@ test('the web app is compressed and only sent again when it changes', async (t) 
   assert.equal(plain.headers.get('content-encoding'), null);
   assert.equal(await plain.text(), file);
   assert.equal((await get({ 'If-None-Match': zipped.headers.get('etag') })).status, 304);
+});
+
+test('an encrypted team: everything works and the server never holds it in the clear', async (t) => {
+  const s = await setup(t, { encrypted: true });
+  const a = laptop(s, 'ana');
+  const b = laptop(s, 'ben');
+  await a.join(s.ana);
+  await b.join(s.ben);
+  writeFileSync(join(a.project, 'login.js'), 'old\n');
+  git(a.project, 'add', '.');
+  git(a.project, 'commit', '-qm', 'SECRET-COMMIT-SUBJECT');
+  git(b.project, 'pull', '-q', a.project, 'main');
+  writeFileSync(join(a.project, 'login.js'), 'new\n');
+  writeFileSync(join(a.project, 'SECRET-FILE-NAME.txt'), 'SECRET-FILE-BODY');
+  claudeLog(a);
+
+  const sent = await a.run('share', '--to', 'ben', '--part', 'ben=SECRET-PART', '--yes');
+  assert.equal(sent.status, 0, sent.out);
+  assert.equal((await a.run('say', 'SECRET-MESSAGE')).status, 0);
+  const status = await b.run('status');
+  assert.match(status.out, /SECRET-MESSAGE/);
+  assert.match(status.out, /SECRET-PART/);
+  assert.match(status.out, /"Build the login page"/);
+
+  const got = await b.run('pull');
+  assert.equal(got.status, 0, got.out);
+  assert.match(got.out, /Your part: SECRET-PART/);
+  const folder = join(b.project, '.potluck', '1');
+  assert.match(readFileSync(join(folder, 'context.md'), 'utf8'), /SECRET-COMMIT-SUBJECT/);
+  git(b.project, 'apply', join(folder, 'uncommitted.patch'));
+  assert.equal(readFileSync(join(b.project, 'SECRET-FILE-NAME.txt'), 'utf8').trim(), 'SECRET-FILE-BODY');
+
+  await new Promise((r) => setTimeout(r, 700)); // let the server save
+  const data = join(s.dir, 'data');
+  const disk = readdirSync(data, { recursive: true }).filter((f) => f.endsWith('.json')).map((f) => readFileSync(join(data, f), 'utf8')).join('');
+  assert.ok(disk.includes('"head":"e1.'));
+  for (const plain of ['SECRET-', 'login page', 'login.js', 'uncommitted.patch', s.key]) assert.ok(!disk.includes(plain), plain);
+
+  // Nothing unsealed is accepted, so an old or careless client cannot leak into the team.
+  await s.api('POST', '/api/messages', { text: 'hi' }, s.ana.token, 400);
+  await s.api('POST', '/api/handoffs', { title: 'T', body: 'B', to: [{ member: 'ben' }] }, s.ana.token, 400);
+  await s.api('PATCH', '/api/me', { git: { branch: 'main', commit: '', ahead: 0, changed: [] } }, s.ana.token, 400);
+  // A computer given the code without the key is turned away.
+  const { pair } = await s.api('POST', '/api/pair', {}, s.cy.token);
+  const c = laptop(s, 'cy');
+  const refused = await c.run('join', s.base, pair);
+  assert.equal(refused.status, 1);
+  assert.match(refused.out, /no key/);
+});
+
+test('sealed things cannot be read with another key, moved, or forged by the server', async () => {
+  const key = newKey();
+  const message = { id: 'm', from: 'x', kind: 'chat', text: 'INJECTED', ts: 1 };
+  const open = async (m) => (await openEvent(key, 'ROOM', { type: 'message', message: m })).message.text;
+  const sealed = (await sealRequest(key, 'ROOM', 'POST', '/api/messages', { text: 'hello' })).sealed;
+  assert.equal(await open({ ...message, sealed }), 'hello');
+  for (const bad of [message, { ...message, sealed: await seal(newKey(), { text: 'x' }, 'ROOM:message') }, { ...message, sealed: await seal(key, { text: 'x' }, 'OTHER:message') }]) {
+    assert.match(await open(bad), /cannot be decrypted/);
+  }
+  // A packet from one handoff cannot be served as another's.
+  const make = (body) => sealRequest(key, 'ROOM', 'POST', '/api/handoffs', { title: 'T', body, to: [{ member: 'ben' }] });
+  const [one, two] = [await make('one'), await make('two')];
+  const answer = (head, packet) => openResponse(key, 'ROOM', 'GET', '/api/handoffs/1', { handoff: { id: 1, head, to: [] }, packet });
+  assert.equal((await answer(one.sealed.head, { sealed: one.sealed.packet })).packet.body, 'one');
+  await assert.rejects(answer(one.sealed.head, { sealed: two.sealed.packet }), /cannot be decrypted/);
+  await assert.rejects(answer(one.sealed.head, { body: 'INJECTED', files: [] }), /cannot be decrypted/);
+  // Names chosen by a teammate are made safe on arrival, since the server cannot see them.
+  const evil = await sealRequest(key, 'ROOM', 'POST', '/api/handoffs', { title: 'T', body: 'B', to: [], files: [{ name: '..\\..\\evil.sh', data: 'aGk=' }, { name: 'CON.txt', data: 'aGk=' }] });
+  const names = (await answer(evil.sealed.head, { sealed: evil.sealed.packet })).packet.files.map((f) => f.name);
+  assert.deepEqual(names, ['evil.sh', '_CON.txt']);
+});
+
+test('the npx entry point runs the command line tool and the server', async (t) => {
+  const bin = fileURLToPath(new URL('../bin/potluck.mjs', import.meta.url));
+  const data = mkdtempSync(join(tmpdir(), 'potluck-serve-'));
+  const child = spawn(process.execPath, [bin, 'serve'], { env: { ...process.env, PORT: '0', HOST: '127.0.0.1', POTLUCK_DATA: data } });
+  t.after(() => { child.kill(); rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+  let out = '';
+  await new Promise((done, fail) => { child.stdout.on('data', (d) => { out += d; if (out.includes('http')) done(); }); child.on('exit', () => fail(new Error(out))); });
+  const help = spawn(process.execPath, [bin, '--help']);
+  let text = '';
+  help.stdout.on('data', (d) => { text += d; });
+  await new Promise((r) => help.on('close', r));
+  assert.match(text, /join <server> <code>/);
 });
