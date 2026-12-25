@@ -44,6 +44,8 @@
       <label>Team name <input name="name" maxlength="60" placeholder="Our hackathon team" required></label>
       <label>What are you building? (optional) <input name="goal" maxlength="500"></label>
       <label>GitHub repo (optional) <input name="repo" type="url" maxlength="300" placeholder="https://github.com/…"></label>
+      <label id="owner-key" hidden>Owner password <input name="ownerKey" type="password" maxlength="200" autocomplete="current-password" disabled required>
+        <small>This server is private: only its owner can start teams.</small></label>
       <button class="primary">Start</button>
       <button type="button" class="plain" data-do="to-code">I have an invite code</button>
       <button type="button" data-do="demo">Try the demo, no sign-up</button>
@@ -52,6 +54,7 @@
       <label>Invite link or code <input name="code" maxlength="400" autocapitalize="off" autocomplete="off" required></label>
       <button class="primary">Find team</button>
       <button type="button" class="plain" data-do="to-create">Start a new team instead</button>
+      <button type="button" data-do="demo">Try the demo, no sign-up</button>
     </form>
   </main>
 

@@ -61,6 +61,14 @@ function showStart(form, lead, error) {
   $('#start-error').textContent = error ?? '';
   $('#start-error').hidden = !error;
   $(`#${form}-form input`)?.focus();
+  if (form === 'create') askOwner();
+}
+/** A private server lets only its owner start teams. */
+const isPrivate = () => fetch('/api/server').then((r) => (r.ok ? r.json() : {})).then((r) => r.private === true).catch(() => false);
+async function askOwner() {
+  const owned = await isPrivate();
+  $('#owner-key').hidden = !owned;
+  $('#owner-key input').disabled = !owned;
 }
 function leave(error) {
   const { code } = session;
@@ -82,7 +90,7 @@ async function route(error) {
   if (session?.demo && location.hash === '#demo') return;
   if (session) { session.abort.abort(); session = state = null; island.setMembers([]); island.setHandoffs([]); $('#dialog').close(); }
   if (location.hash === '#demo') return enterDemo();
-  if (!code) return showStart('create', undefined, error);
+  if (!code) return (await isPrivate()) ? showStart('code', 'This server is private. Open or paste the invite link you were sent.', error) : showStart('create', undefined, error);
   const token = store.get(code);
   if (token) return enter(code, token, key);
   try {

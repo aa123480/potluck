@@ -26,6 +26,7 @@ button:active { transform: translateY(2px); box-shadow: none; }
 button:disabled { opacity: .55; cursor: default; }
 button.primary, button[aria-pressed=true] { background: var(--blue); color: var(--on-blue); box-shadow: inset 0 -4px 0 rgb(0 0 0 / .2); }
 button.primary:hover { filter: brightness(1.1); }
+label small { font-weight: 400; }
 button.plain { border-color: transparent; background: none; box-shadow: none; color: var(--soft); text-decoration: underline; }
 :focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
 input:not([type=checkbox]), textarea, select { width: 100%; min-height: 42px; padding: 8px 10px; border: 2px solid var(--line); background: var(--paper); font-family: inherit; font-size: 16px; }
@@ -113,7 +114,7 @@ fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
 input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--blue); flex: none; }
 summary { cursor: pointer; font-weight: 600; min-height: 28px; }
 details > * + * { margin-top: 8px; }
-#toast { position: fixed; z-index: 300; left: 50%; bottom: 20px; transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 10px 16px; background: var(--ink); color: var(--paper); font-weight: 600; }
+#toast { position: fixed; z-index: 300; left: 50%; bottom: 20px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 10px 16px; background: var(--ink); color: var(--paper); font-weight: 600; }
 #toast:empty { display: none; }
 
 @media (max-width: 860px) {
@@ -121,7 +122,8 @@ details > * + * { margin-top: 8px; }
   #panel { grid-area: 2 / 1; border: 0; border-top: 4px solid var(--line); }
   #hud { padding: 8px; gap: 6px; }
   #hud > div { padding: 3px 8px; } #hud h1 { font-size: 15px; } #hud div p { display: none; }
-  #hud nav { gap: 4px; } #hud nav button { padding: 4px 6px; font-size: 12px; }
+  #hud > div { max-width: calc(100% - 96px); } #hud h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #hud nav { flex-basis: 100%; gap: 4px; } #hud nav a { position: absolute; top: 8px; right: 8px; } #hud nav button { padding: 4px 6px; font-size: 12px; }
   button { min-height: 44px; }
   .name { font-size: 11px; padding: 0 4px; } .name span { display: none; }
   #start { align-self: end; justify-self: center; }

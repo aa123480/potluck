@@ -358,17 +358,20 @@ function attach(root, file, { insideOnly = false } = {}) {
 function uncommitted(root, hasCommit) {
   const added = [];
   const leftOut = [];
+  const secrets = [];
   const fresh = git(root, 'ls-files', '--others', '--exclude-standard', '-z').split('\0').filter((f) => f && !f.startsWith('.potluck/'));
   let size = 0;
   for (const f of fresh) {
     let ok = false;
+    let secret = isSecretFile(f);
     try {
       const info = lstatSync(path.join(root, f));
       // Links are skipped because they can point outside the project.
-      ok = info.isFile() && !isSecretFile(f) && !/(^|\/)node_modules\//.test(f) && added.length < 500 && size + info.size <= 4 * MB && !redact(readFileSync(path.join(root, f), 'utf8')).count;
+      ok = info.isFile() && !secret && !/(^|\/)node_modules\//.test(f) && added.length < 500 && size + info.size <= 4 * MB;
+      if (ok && redact(readFileSync(path.join(root, f), 'utf8')).count) { ok = false; secret = true; }
       if (ok) size += info.size;
     } catch { /* it vanished or can't be read */ }
-    (ok ? added : leftOut).push(f);
+    (ok ? added : secret ? secrets : leftOut).push(f);
   }
   const base = hasCommit ? 'HEAD' : '4b825dc642cb6eb9a060e54bf8d69288fbee4904'; // git's name for "no files at all"
   const temp = mkdtempSync(path.join(tmpdir(), 'potluck-index-'));
@@ -379,9 +382,10 @@ function uncommitted(root, hasCommit) {
     if (existsSync(real)) copyFileSync(real, index);
     const run = (args, input) => execFileSync('git', args, { cwd: root, encoding: 'utf8', input, maxBuffer: 64 * MB, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: { ...process.env, GIT_INDEX_FILE: index } });
     if (added.length) run(['--literal-pathspecs', 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], added.join('\0'));
-    const secret = run(['diff', base, '--name-only', '--no-renames', '-z']).split('\0').filter((f) => f && isSecretFile(f));
-    return { patch: run(['diff', base, '--binary', '--no-renames', '--no-ext-diff', '--no-color', '--', ':/', ...secret.map((f) => `:(top,exclude,literal)${f}`)]), added, leftOut };
-  } catch { return { patch: '', added: [], leftOut: ['all of them, because git could not make a patch'] }; } finally { rmSync(temp, { recursive: true, force: true }); }
+    const known = run(['diff', base, '--name-only', '--no-renames', '-z']).split('\0').filter((f) => f && isSecretFile(f));
+    secrets.push(...known);
+    return { patch: run(['diff', base, '--binary', '--no-renames', '--no-ext-diff', '--no-color', '--', ':/', ...known.map((f) => `:(top,exclude,literal)${f}`)]), added, leftOut, secrets };
+  } catch { return { patch: '', added: [], leftOut: ['all of them, because git could not make a patch'], secrets }; } finally { rmSync(temp, { recursive: true, force: true }); }
 }
 
 /** Build the handoff document. `written` is a summary from a person or agent; the log is used otherwise. */
@@ -397,19 +401,24 @@ export function buildPacket({ root, dir, title, note, written, session, diff = t
   if (state) {
     const lines = [`- Branch: \`${state.branch || 'detached'}\``, `- Last commit: ${state.commit || 'none'}`];
     if (state.ahead) lines.push(`- **${state.ahead} commit(s) not pushed.** Ask the sender to push before you build on this.`);
-    if (state.ahead) warnings.push(`${state.ahead} commit(s) are not pushed. Run "git push" so teammates get the code.`);
+    if (state.ahead) warnings.push(`${state.ahead} commit(s) are not pushed. ${git(root, 'remote').trim() ? 'Run "git push"' : 'This project has no remote yet; put it on GitHub'} so teammates get the code.`);
     if (state.changed.length) lines.push(`- Uncommitted: ${state.changed.slice(0, 40).map((f) => `\`${f}\``).join(', ')}`);
     if (diff && state.changed.length) {
-      const { patch, added, leftOut } = uncommitted(root, Boolean(state.commit));
-      if (leftOut.length) warnings.push(`New files left out: ${leftOut.slice(0, 10).join(', ')}${leftOut.length > 10 ? ` and ${leftOut.length - 10} more` : ''}. Commit and push them if your teammate needs them.`);
+      const { patch, added, leftOut, secrets } = uncommitted(root, Boolean(state.commit));
+      const some = (list, max = 10) => `${list.slice(0, max).join(', ')}${list.length > max ? ` and ${list.length - max} more` : ''}`;
+      if (leftOut.length) warnings.push(`New files left out: ${some(leftOut)}. Commit and push them if your teammate needs them.`);
+      if (secrets.length) warnings.push(`Left out because they seem to hold secrets: ${some(secrets)}. Don't commit them; tell your teammate which settings they need.`);
+      const missing = [...leftOut, ...secrets];
       if (patch && redact(patch).count) warnings.push('Your uncommitted changes seem to contain a key or password, so the patch was left out.');
       else if (patch.length > 5 * MB) warnings.push('Your uncommitted changes are too large to attach. Commit and push them.');
       else if (patch) {
         files.push({ name: 'uncommitted.patch', data: Buffer.from(patch).toString('base64') });
         const where = state.commit ? `on commit ${state.commit.split(' ')[0]}` : 'in an empty repo';
-        lines.push(`- Those edits are attached as \`uncommitted.patch\`. Apply with \`git apply\` ${where}. If you have edits of your own to the same files, commit them first, then use \`git apply --3way\` and settle any conflicts it marks.`);
+        lines.push(`- The edits are attached as \`uncommitted.patch\`. Apply with \`git apply\` ${where}. If you have edits of your own to the same files, commit them first, then use \`git apply --3way\` and settle any conflicts it marks.`);
         if (added.length) lines.push(`- The patch also creates these new files: ${added.slice(0, 40).map((f) => `\`${f}\``).join(', ')}${added.length > 40 ? ` and ${added.length - 40} more` : ''}`);
       }
+      if (!files.some((f) => f.name === 'uncommitted.patch')) lines.push('- **Those edits are not attached.** Ask the sender if you need them.');
+      else if (missing.length) lines.push(`- **Not in the patch:** ${some(missing.map((f) => `\`${f}\``), 40)}. Ask the sender if you need them.`);
     }
     section('Code', lines.join('\n'));
   }
@@ -470,6 +479,16 @@ async function ask(question) {
   rl.close();
   return /^y(es)?$/i.test(answer.trim());
 }
+const handoffId = (value) => {
+  const id = Number(String(value ?? '').replace(/^#/, ''));
+  if (!Number.isSafeInteger(id) || id < 1) throw new Stop('Give the number of the handoff, such as 3.');
+  return id;
+};
+/** Text an agent must supply, with anything that looks like a key removed. */
+const needed = (value, label) => {
+  if (typeof value !== 'string' || !value.trim()) throw new Stop(`${label} is required.`);
+  return redact(value).text;
+};
 const recipients = (to, parts, everyone) => {
   const map = new Map((to ?? (Object.keys(parts).length ? Object.keys(parts) : everyone)).map((h) => [h.toLowerCase().replace(/^@/, ''), '']));
   for (const [h, part] of Object.entries(parts)) map.set(h.toLowerCase().replace(/^@/, ''), part);
@@ -516,6 +535,10 @@ Out of usage? Hand over without any AI:
     const others = snap.members.filter((m) => m.id !== snap.you).map((m) => m.handle);
     const to = recipients(v.to?.split(',').map((s) => s.trim()).filter(Boolean), parts, others);
     if (!to.length) throw new Stop('Nobody else has joined yet. Send them the invite link first.');
+    for (const { member } of to) {
+      if (snap.members.some((m) => m.id === snap.you && m.handle === member)) throw new Stop('You cannot send a handoff to yourself.');
+      if (!others.includes(member)) throw new Stop(`Nobody here is called "${clean(member)}". People: ${others.join(', ')}.`);
+    }
     const session = v['no-session'] ? null : findSession(room.root, dir, v.agent);
     if (!session && !v['no-session']) console.log('No Claude Code, Codex, Gemini or Copilot session found for this folder, so only the code state and your note are included.\nPotluck looks for sessions that were opened inside the project folder.');
     const p = buildPacket({ root: room.root, dir, title: v.title ?? titleOf(session), note: v.note, session, diff: !v['no-diff'], paths: v.file ?? [] });
@@ -528,7 +551,12 @@ Out of usage? Hand over without any AI:
     if (session) console.log(`  From:  your last ${session.agent} session, ${session.turns.length} messages`);
     console.log(`  Size:  ${Math.ceil(p.body.length / 1024)} KB${p.files.length ? ` plus ${p.files.map((f) => f.name).join(', ')}` : ''}`);
     for (const w of p.warnings) console.log(`  Note:  ${w}`);
-    console.log(`  Read exactly what will be sent: ${preview}\n`);
+    console.log(`  Read what will be sent: ${preview}`);
+    const patch = p.files.find((f) => f.name === 'uncommitted.patch');
+    const changes = path.join(HOME, 'last-share.patch');
+    rmSync(changes, { force: true });
+    if (patch) { writeFileSync(changes, Buffer.from(patch.data, 'base64'), { mode: 0o600 }); console.log(`  and your code changes:  ${changes}`); }
+    console.log();
     if (!v.yes && !(await ask('Everyone on the team will be able to read it. Send? (y/n) '))) throw new Stop('Nothing was sent.');
     const { warnings, steps, ...body } = p;
     const h = await room.call('POST', '/api/handoffs', { ...body, to });
@@ -544,16 +572,21 @@ Out of usage? Hand over without any AI:
   },
   async done({ args: [id], values: { note }, dir }) {
     if (!id) throw new Stop('Usage: done <number> [--note "what you did"]');
-    await connect(dir).call('POST', `/api/handoffs/${Number(id)}/status`, { status: 'done', note });
-    console.log(`Marked #${Number(id)} as done.`);
+    await connect(dir).call('POST', `/api/handoffs/${handoffId(id)}/status`, { status: 'done', note });
+    console.log(`Marked #${handoffId(id)} as done.`);
   },
   async stuck({ args: [id], values: { note }, dir }) {
     if (!id || !note?.trim()) throw new Stop('Usage: stuck <number> --note "what is in the way"');
-    await connect(dir).call('POST', `/api/handoffs/${Number(id)}/status`, { status: 'stuck', note });
-    console.log(`Told the team you are stuck on #${Number(id)}.`);
+    await connect(dir).call('POST', `/api/handoffs/${handoffId(id)}/status`, { status: 'stuck', note });
+    console.log(`Told the team you are stuck on #${handoffId(id)}.`);
   },
   doctor: ({ dir }) => doctor(dir),
-  async say({ args, dir }) { await connect(dir).call('POST', '/api/messages', { text: args.join(' ') }); console.log('Posted.'); },
+  async say({ args, values, dir }) {
+    if (values.to) throw new Stop('Messages go to the whole team, so leave out --to.');
+    if (!args.join(' ').trim()) throw new Stop('Usage: say "your message"');
+    await connect(dir).call('POST', '/api/messages', { text: args.join(' ') });
+    console.log('Posted.');
+  },
   async status({ dir }) { console.log(clean(statusText(await snapshot(connect(dir))))); },
   mcp: ({ dir }) => serveMcp(dir),
 };
@@ -572,7 +605,8 @@ async function doctor(dir) {
     const state = gitState(projectRoot(dir));
     if (!state) note('This folder is not a git repo, so code changes cannot be handed over');
     else ok(`${version}, on ${state.branch || 'a detached commit'}`);
-    if (state?.ahead) note(`${state.ahead} commit(s) are not pushed, so teammates cannot get them yet`);
+    if (state && !git(dir, 'remote').trim()) note('This project has no remote yet, so teammates cannot get your commits. Put it on GitHub and push');
+    else if (state?.ahead) note(`${state.ahead} commit(s) are not pushed, so teammates cannot get them yet. Run "git push"`);
   }
   const root = projectRoot(dir);
   let session = null;
@@ -619,13 +653,14 @@ async function callTool(room, name, a) {
   if (name === 'team_status') return `${NOTICE}\n\n${statusText(await snapshot(room))}`;
   if (name === 'get_handoff') { const r = await pull(room, a.id); return `Saved to ${r.file}${r.saved.length ? ` with ${r.saved.join(', ')}` : ''}.\n\n${r.text}`; }
   if (name === 'share_handoff') {
-    const { warnings, steps, ...p } = buildPacket({ root: room.root, dir: room.root, title: redact(a.title).text, written: a.summary, paths: a.files ?? [], insideOnly: true });
-    const h = await room.call('POST', '/api/handoffs', { ...p, agent: room.agent, to: a.to.map((t) => ({ member: t.handle, part: t.part })) });
+    if (!Array.isArray(a.to) || !a.to.length) throw new Stop('Choose who this is for.');
+    const { warnings, steps, ...p } = buildPacket({ root: room.root, dir: room.root, title: needed(a.title, 'title'), written: needed(a.summary, 'summary'), paths: a.files ?? [], insideOnly: true });
+    const h = await room.call('POST', '/api/handoffs', { ...p, agent: room.agent, to: a.to.map((t) => ({ member: t?.handle, part: t?.part })) });
     return [`Sent as #${h.id}.`, ...warnings].join('\n');
   }
-  if (name === 'finish_handoff') { await room.call('POST', `/api/handoffs/${Number(a.id)}/status`, { status: 'done', note: redact(a.result ?? '').text }); return 'Marked as done.'; }
-  if (name === 'report_stuck') { await room.call('POST', `/api/handoffs/${Number(a.id)}/status`, { status: 'stuck', note: redact(a.reason).text }); return 'The sender has been told.'; }
-  if (name === 'post_message') { await room.call('POST', '/api/messages', { text: redact(a.text).text }); return 'Posted.'; }
+  if (name === 'finish_handoff') { await room.call('POST', `/api/handoffs/${handoffId(a.id)}/status`, { status: 'done', note: a.result ? needed(a.result, 'result') : '' }); return 'Marked as done.'; }
+  if (name === 'report_stuck') { await room.call('POST', `/api/handoffs/${handoffId(a.id)}/status`, { status: 'stuck', note: needed(a.reason, 'reason') }); return 'The sender has been told.'; }
+  if (name === 'post_message') { await room.call('POST', '/api/messages', { text: needed(a.text, 'text') }); return 'Posted.'; }
   throw new Stop(`Unknown tool ${name}`);
 }
 async function serveMcp(dir) {
@@ -636,7 +671,9 @@ async function serveMcp(dir) {
   let ended = false;
   for await (const raw of createInterface({ input: process.stdin })) {
     let m;
-    try { m = JSON.parse(raw); } catch { continue; }
+    if (!raw.trim()) continue;
+    try { m = JSON.parse(raw); } catch { send({ id: null, error: { code: -32700, message: 'That line is not valid JSON.' } }); continue; }
+    if (!m || typeof m !== 'object' || Array.isArray(m)) { send({ id: null, error: { code: -32600, message: 'A request must be a JSON object.' } }); continue; }
     if (m.id === undefined || !m.method) continue;
     pending++;
     (async () => {
@@ -644,7 +681,7 @@ async function serveMcp(dir) {
         const client = String(m.params?.clientInfo?.name ?? '').toLowerCase();
         room.agent = ['claude', 'codex', 'gemini', 'copilot', 'cursor'].find((n) => client.includes(n));
         if (room.agent) room.call('PATCH', '/api/me', { agent: room.agent }).catch(() => {}); // move to that AI's island
-        return { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'potluck', version: '0.7.0' }, instructions: 'Potluck passes context between teammates in this project. When the user mentions their team, a handoff or continuing someone\'s work, start with team_status.' };
+        return { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'potluck', version: '0.7.2' }, instructions: 'Potluck passes context between teammates in this project. When the user mentions their team, a handoff or continuing someone\'s work, start with team_status.' };
       }
       if (m.method === 'ping') return {};
       if (m.method === 'tools/list') return { tools: TOOLS };
@@ -720,6 +757,6 @@ async function main() {
   await commands[name]({ values, args, dir: values.dir });
   process.exitCode = 0;
 }
-export const run = () => main().catch((e) => { if (!(e instanceof Stop)) console.error(e); else if (e.message) console.error(e.message); process.exit(1); });
+export const run = () => main().catch((e) => { if (!(e instanceof Stop)) console.error(e); else if (e.message) console.error(e.message); process.exitCode = 1; }); // process.exit() while a connection closes crashes Node on Windows
 const started = () => { try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } };
 if (started()) run();

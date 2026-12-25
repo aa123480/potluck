@@ -21,7 +21,8 @@ Packet  { body: markdown, files: [{ name, data: base64 }] }
 
 | Call | Auth | Body → response |
 |---|---|---|
-| `POST /api/rooms` | – | `{ name, goal?, repo?, memberName, agent? }` → `{ code, token, memberId }` |
+| `GET /api/server` | – | → `{ private }`; true when only the owner can start teams |
+| `POST /api/rooms` | – | `{ name, goal?, repo?, memberName, agent?, ownerKey? }` → `{ code, token, memberId }`; 403 on a private server without the right `ownerKey` |
 | `GET /api/rooms/:code` | – | → `{ name, goal, members: [name] }` |
 | `POST /api/rooms/:code/join` | – | `{ memberName, agent? }` → `{ code, token, memberId }` |
 | `POST /api/pair` | web | → `{ pair, expiresAt }` single use, 15 min |

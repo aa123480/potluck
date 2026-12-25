@@ -1,6 +1,6 @@
 // Potluck relay: hosts rooms, passes context between teammates, serves the web app. See PROTOCOL.md.
 import http from 'node:http';
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
@@ -68,7 +68,7 @@ function usageLevel(value) {
   return { pct: Math.min(100, Math.round(pct)), resetsAt };
 }
 
-export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy = false, maxBytes = 2048 * MB } = {}) {
+export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy = false, maxBytes = 2048 * MB, ownerKey = '' } = {}) {
   // The nearest proxy appends the address it saw; anything before that was written by the client.
   const ipOf = (req) => (trustProxy && req.headers['x-forwarded-for']?.split(',').at(-1).trim()) || req.socket.remoteAddress;
   const rooms = new Map();
@@ -211,9 +211,20 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
     }));
   }
 
+  /** On a private server only its owner starts teams. Teammates still join with the invite link. */
+  function ownerOnly(req, given) {
+    if (!ownerKey) return;
+    const right = typeof given === 'string' && timingSafeEqual(Buffer.from(hash(given.trim())), Buffer.from(hash(ownerKey)));
+    if (right) return;
+    limit(`owner:${ipOf(req)}`, 10);
+    fail(403, 'This server is private. Only its owner can start a team; the owner password is missing or wrong.');
+  }
+
   const open = {
+    'GET /api/server': () => ({ private: Boolean(ownerKey) }),
     'POST /api/rooms': ({ req, body }) => {
       limit(`create:${ipOf(req)}`, 20);
+      ownerOnly(req, body.ownerKey);
       const room = {
         code: code(), name: line(body.name, 60, 'Team name'), goal: line(body.goal, 500, 'Goal', false), repo: repoUrl(body.repo),
         activeAt: Date.now(), nextHandoff: 1, members: [], messages: [], handoffs: [], pairs: [], encrypted: body.encrypted === true,
@@ -495,8 +506,11 @@ export function start(ready) {
   const host = process.env.HOST ?? '0.0.0.0';
   const maxMb = Number(process.env.POTLUCK_MAX_MB ?? 2048);
   if (!(maxMb > 0)) { console.error('POTLUCK_MAX_MB must be a number above 0.'); process.exit(1); }
+  const ownerKey = (process.env.POTLUCK_OWNER_KEY ?? '').trim();
+  if (ownerKey && ownerKey.length < 12) { console.error('POTLUCK_OWNER_KEY must be at least 12 characters.'); process.exit(1); }
   const app = createPotluck({
     dataDir: process.env.POTLUCK_DATA ?? join(HERE, 'data'), trustProxy: process.env.TRUST_PROXY === '1', maxBytes: maxMb * MB,
+    ownerKey,
   });
   app.server.on('error', (e) => {
     console.error(e.code === 'EADDRINUSE' ? `Port ${port} is in use. Set PORT to another number.` : e.message);

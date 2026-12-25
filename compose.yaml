@@ -27,6 +27,7 @@ services:
     environment:
       TRUST_PROXY: "1"
       POTLUCK_MAX_MB: "2048"
+      POTLUCK_OWNER_KEY: "${POTLUCK_OWNER_KEY:-}" # set it in .env so that only you can start teams
     volumes:
       - data:/data
     healthcheck:

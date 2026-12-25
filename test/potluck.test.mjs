@@ -71,7 +71,9 @@ test('new files travel with the handoff, except secrets', async (t) => {
   const before = git(a.project, 'status', '--porcelain');
   const sent = await a.run('share', '--to', 'ben', '--yes');
   assert.equal(sent.status, 0, sent.out);
-  assert.match(sent.out, /New files left out: \.env, config\.js/);
+  assert.match(sent.out, /seem to hold secrets: \.env, config\.js/);
+  assert.doesNotMatch(sent.out, /New files left out/);
+  assert.match(readFileSync(join(a.root, 'home', 'last-share.md'), 'utf8'), /Not in the patch:\*\* `\.env`, `config\.js`/);
   assert.equal(git(a.project, 'status', '--porcelain'), before, 'the sender\'s staging area is untouched');
 
   assert.equal((await b.run('pull')).status, 0);
@@ -162,11 +164,12 @@ test('agents hand over through MCP, and presence shows while the session is open
   writeFileSync(join(a.project, '.env'), 'X=1');
   const child = spawn(process.execPath, [CLI, 'mcp', '--dir', a.project], { cwd: s.dir, env: a.env });
   const waiting = new Map();
+  const refused = [];
   let buffer = '';
   child.stdout.on('data', (d) => {
     const lines = (buffer + d).split('\n');
     buffer = lines.pop();
-    for (const l of lines) { const m = JSON.parse(l); waiting.get(m.id)(m.result); }
+    for (const l of lines) { const m = JSON.parse(l); if (m.id === null) refused.push(m.error.code); else waiting.get(m.id)(m.result); }
   });
   let n = 0;
   const rpc = (method, params) => new Promise((r) => { waiting.set(++n, r); child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: n, method, params })}\n`); });
@@ -179,6 +182,12 @@ test('agents hand over through MCP, and presence shows while the session is open
   assert.match((await share({ files: ['../../data/rooms.json'] })).text, /outside the project/);
   assert.match((await share({ to: [{ handle: 'zed' }] })).text, /People: ana, ben, cy/);
   assert.match((await share({})).text, /Sent as #1/);
+  child.stdin.write('null\n42\n[]\n{broken\n');
+  for (const reason of [undefined, '   ', 5]) assert.match((await tool('report_stuck', { id: 1, reason })).text, /reason is required/);
+  assert.match((await tool('post_message', {})).text, /text is required/);
+  assert.match((await share({ to: 'ben' })).text, /who this is for/);
+  assert.match((await tool('finish_handoff', {})).text, /number of the handoff/);
+  assert.deepEqual(refused, [-32600, -32600, -32600, -32700]);
   let me;
   for (let i = 0; i < 60 && !(me?.working && me.agent === 'claude' && me.git); i++) { await new Promise((r) => setTimeout(r, 50)); me = (await s.snap(s.ben.token)).members[0]; }
   assert.ok(me.working && me.agent === 'claude');
@@ -354,6 +363,22 @@ test('a public server: visitors are told apart behind a proxy, and total storage
   assert.equal(res.status, 507, await res.text());
 });
 
+test('on a private server only the owner starts teams, and invited people join', async (t) => {
+  const app = createPotluck({ ownerKey: 'correct horse battery' });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  t.after(() => app.close());
+  const call = async (path, body) => { const r = await fetch(`http://127.0.0.1:${app.server.address().port}${path}`, body && { method: 'POST', body: JSON.stringify(body) }); return [r.status, await r.json()]; };
+  assert.deepEqual(await call('/api/server'), [200, { private: true }]);
+  const team = { name: 'Mine', memberName: 'Ana' };
+  const [status, made] = await call('/api/rooms', { ...team, ownerKey: 'correct horse battery' });
+  assert.equal(status, 200);
+  for (const ownerKey of [undefined, '', 'wrong', null, ['correct horse battery'], { a: 1 }]) assert.equal((await call('/api/rooms', { ...team, ownerKey }))[0], 403);
+  assert.equal((await call(`/api/rooms/${made.code}/join`, { memberName: 'Ben' }))[0], 200);
+  for (let i = 0; i < 4; i++) await call('/api/rooms', { ...team, ownerKey: `guess ${i}` });
+  assert.equal((await call('/api/rooms', { ...team, ownerKey: 'guess' }))[0], 429);
+  assert.equal((await call('/api/rooms', { ...team, ownerKey: 'correct horse battery' }))[0], 200);
+});
+
 test('the web app is compressed and only sent again when it changes', async (t) => {
   const app = createPotluck();
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
@@ -447,6 +472,17 @@ test('sealed things cannot be read with another key, moved, or forged by the ser
   const evil = await sealRequest(key, 'ROOM', 'POST', '/api/handoffs', { title: 'T', body: 'B', to: [], files: [{ name: '..\\..\\evil.sh', data: 'aGk=' }, { name: 'CON.txt', data: 'aGk=' }] });
   const names = (await answer(evil.sealed.head, { sealed: evil.sealed.packet })).packet.files.map((f) => f.name);
   assert.deepEqual(names, ['evil.sh', '_CON.txt']);
+});
+
+test('mistakes on the command line are explained before anything is sent', async (t) => {
+  const s = await setup(t);
+  const a = laptop(s, 'ana');
+  await a.join(s.ana);
+  for (const [args, says] of [
+    [['share', '--to', 'nobody', '--yes', '--note', 'x'], /Nobody here is called "nobody"\. People: ben, cy/], [['share', '--part', 'ana=x', '--yes', '--note', 'x'], /yourself/],
+    [['done', 'abc'], /number of the handoff/], [['done', '99'], /no handoff #99/], [['say', '--to', 'ben', 'hi'], /whole team/], [['say'], /Usage/],
+  ]) { const r = await a.run(...args); assert.equal(r.status, 1, `${args}: ${r.out}`); assert.match(r.out, says); assert.doesNotMatch(r.out, /Size:|Assertion/); }
+  assert.equal((await s.snap(s.ben.token)).handoffs.length, 0);
 });
 
 test('doctor finds what is missing and says when all is well', async (t) => {

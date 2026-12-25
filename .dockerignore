@@ -1,6 +1,7 @@
 .git
 .gitignore
 data
+.env
 node_modules
 docs
 test

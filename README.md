@@ -52,6 +52,14 @@ On any Linux machine with Docker, using a free Tailscale account for the public 
 The first command prints a link; open it to approve the machine. It is needed only once. Potluck is then at `https://potluck.<your-tailnet>.ts.net`; teammates
 do not need Tailscale. If Funnel is off for your tailnet, `docker compose logs tailscale` says how to turn it on.
 
+**Keep it to yourself.** Anyone who finds the address could start a team on your server. To stop that, put a password of 12 or
+more characters in a file named `.env` next to `compose.yaml`, then run `docker compose up -d` again:
+
+    POTLUCK_OWNER_KEY=a-long-password-only-you-know
+
+Now only someone with that password can start a team. People you send an invite link to can still join it. Without Docker,
+set the same environment variable before `npm start`.
+
 Update with `git pull && docker compose up -d --build`. Teams are kept in the `potluck_data` volume, which
 `docker compose down -v` deletes.
 
@@ -163,9 +171,6 @@ made or endorsed by any of them.
 
 [Coopagents](https://github.com/Weichenleeeee123/coopagents) lets teammates' agents talk to each other directly through
 MCP, with the agents writing the messages. Potluck's focus is the moment an agent can no longer write anything.
-
-[TerminalX26](https://github.com/Aaru1801/TerminalX26), a hackathon project, sends tasks to teammates' laptops. It inspired
-the setup check, the demo, the quick public address, spoken updates, "stuck" and usage-aware sharing. No code was copied.
 
 ## Feedback
 
