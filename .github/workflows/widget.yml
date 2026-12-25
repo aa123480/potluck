@@ -32,6 +32,10 @@ jobs:
           cache: npm
           cache-dependency-path: widget/package-lock.json
       - run: npm ci
+      - name: Add the native file for ARM PCs, which npm leaves out on this machine
+        if: runner.os == 'Windows'
+        shell: bash
+        run: npm install --no-save --force "@koromix/koffi-win32-arm64@$(node -p "require('koffi/package.json').version")" "@koromix/koffi-win32-x64@$(node -p "require('koffi/package.json').version")"
       - run: npm run ${{ matrix.script }} -- --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false' # unsigned
@@ -112,3 +116,14 @@ jobs:
         with:
           name: Potluck ${{ github.ref_name }}
           files: installers/*
+          body: |
+            | Your computer | File |
+            |---|---|
+            | Windows | `Potluck-Widget-Setup-…-x64.exe` (`arm64` for Snapdragon PCs) |
+            | Mac with an M chip | `Potluck-Widget-…-arm64.dmg` |
+            | Mac with an Intel chip | `Potluck-Widget-…-x64.dmg` |
+
+            Install it over an older version; your projects and settings stay. It is not signed, so the first start needs a yes:
+            on Windows **More info → Run anyway**; on a Mac, System Settings → **Privacy & Security → Open Anyway**.
+
+            GitHub installed each of these on a real Mac or Windows PC and used it before publishing.
