@@ -56,6 +56,9 @@ let potluck = null;
 let invite = null; // from a potluck:// link, until the person connects or closes it
 let quitting = false;
 
+/** Where Claude Code keeps its files: the folder from Settings, else Claude Code's own setting, else its default. */
+const claudeDir = () => settings.get().claudeDir || process.env.CLAUDE_CONFIG_DIR || '';
+
 // ---------- window ----------
 
 function defaultPosition() {
@@ -297,7 +300,7 @@ function updateSettings(patch) {
     isClaudeAppRunning().then((running) => running !== null && onClaudeApp(running, { first: true }));
   }
   if ('claudeDir' in patch && patch.claudeDir !== before.claudeDir) {
-    data.setClaudeDir(st.claudeDir);
+    data.setClaudeDir(claudeDir());
     lastSnapshotJson = '';
   }
   if ('blockTokenBudget' in patch) lastSnapshotJson = '';
@@ -511,10 +514,10 @@ app.whenReady().then(() => {
   nativeTheme.themeSource = settings.get().appearance || 'system';
   // The login-renewal run (and older versions' Ask) use this folder; keep it out of the list.
   const workDir = path.join(app.getPath('userData'), 'ask-workspace');
-  data = new ClaudeData({ claudeDir: settings.get().claudeDir, ignoreCwds: [workDir] });
-  limits = new Limits({ getClaudeDir: () => settings.get().claudeDir, onChange: sendLimits, workDir });
+  data = new ClaudeData({ claudeDir: claudeDir(), ignoreCwds: [workDir] });
+  limits = new Limits({ getClaudeDir: claudeDir, onChange: sendLimits, workDir });
 
-  potluck = new Potluck({ onChange: onPotluck, getClaudeDir: () => settings.get().claudeDir });
+  potluck = new Potluck({ onChange: onPotluck, getClaudeDir: claudeDir });
   sendPotluckSettings();
   invite = invite || parseInvite(linkIn(process.argv));
   if (app.isPackaged && !SNAPSHOT_DIR) app.setAsDefaultProtocolClient('potluck');

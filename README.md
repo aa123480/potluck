@@ -103,10 +103,23 @@ To run the tool from GitHub and not from the server you are joining, use one lin
 A small window for Windows and macOS that stays on top. The chimney smokes while you have Claude usage left. It also shows
 the steps of your current Claude Code task.
 
-    npm run widget
+**Get it** from the [latest release](https://github.com/aa123480/potluck/releases/latest):
 
-Or build an installer with `npm run dist:win` or `npm run dist:mac` inside `widget/`. Pushing a tag such as `v0.5.0` makes
-GitHub build both and publish them as a release. They are not signed, so Windows and macOS warn the first time.
+| Your computer | File |
+|---|---|
+| Windows | `Potluck-Widget-Setup-…-x64.exe` (`arm64` for Snapdragon PCs) |
+| Mac with an M chip | `Potluck-Widget-…-arm64.dmg` |
+| Mac with an Intel chip | `Potluck-Widget-…-x64.dmg` |
+
+Install a newer version over the old one; your projects and settings stay. It is not signed, so the first start needs a yes:
+
+- **Windows** says it protected your PC. Choose **More info**, then **Run anyway**.
+- **Mac**: drag it to Applications and open it. When macOS refuses, open System Settings, **Privacy & Security**, scroll
+  down and choose **Open Anyway**.
+
+From a copy of this repo, `npm run widget` starts it, and `npm run dist:win` or `npm run dist:mac` inside `widget/` builds an
+installer. Pushing a tag such as `v0.7.3` makes GitHub build both, install and use them on real Macs and Windows PCs
+(`widget/scripts/try-app.mjs`), and publish them only if that works.
 
 **Connect it:** on the island page choose **Connect my computer**, then **Open in the Potluck widget** (needs the installed
 widget; otherwise paste the "join" line into it). Projects already connected with the command line show up by themselves.
@@ -173,8 +186,8 @@ When you finish, or can't, tell the sender. Your agent can do this too:
 Encryption is covered by the tests and by a run with two browsers and the commands the page shows. It has not had an
 independent security review.
 
-The widget's full path, from joining to an automatic handoff, is tested in a packaged Linux build with made-up usage numbers.
-Spotting a usage limit is tested with sample log entries, not a real limit. If it misses one, press **I'm out of usage**.
+The installed widget is tested on Windows and macOS, Intel and ARM: joining from a link, an automatic handoff at the limit, and
+picking one up. Spotting a usage limit is tested with sample log entries, not a real limit. If it misses one, press **I'm out of usage**.
 
 ## The 3D map
 
