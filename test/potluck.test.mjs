@@ -163,6 +163,7 @@ test('agents hand over through MCP, and presence shows while the session is open
   await a.join(s.ana);
   writeFileSync(join(a.project, '.env'), 'X=1');
   const child = spawn(process.execPath, [CLI, 'mcp', '--dir', a.project], { cwd: s.dir, env: a.env });
+  s.children.push(child);
   const waiting = new Map();
   const refused = [];
   let buffer = '';
@@ -179,7 +180,9 @@ test('agents hand over through MCP, and presence shows while the session is open
   assert.match((await tool('team_status', {})).text, /@ben/);
   const share = (extra) => tool('share_handoff', { title: 'Login', summary: 'Form is done.', to: [{ handle: 'ben', part: 'tests' }], ...extra });
   assert.match((await share({ files: ['.env'] })).text, /secrets/);
-  assert.match((await share({ files: ['../../data/rooms.json'] })).text, /outside the project/);
+  writeFileSync(join(a.root, 'private.txt'), 'x');
+  for (const file of ['../private.txt', '../does-not-exist.txt', join(a.root, 'private.txt'), join(a.root, 'nope.txt')]) assert.match((await share({ files: [file] })).text, /outside the project/); // the same answer whether it exists or not
+  assert.match((await share({ files: ['nope.txt'] })).text, /No such file/);
   assert.match((await share({ to: [{ handle: 'zed' }] })).text, /People: ana, ben, cy/);
   assert.match((await share({})).text, /Sent as #1/);
   child.stdin.write('null\n42\n[]\n{broken\n');
@@ -257,6 +260,7 @@ test('the lifeboat notices a usage limit and packs only for its owner', async (t
   const until = async (check) => { for (let i = 0; i < 150; i++) { const v = check(); if (v) return v; await new Promise((r) => setTimeout(r, 40)); } assert.fail('timed out'); };
   const session = async () => {
     const child = spawn(process.execPath, [CLI, 'mcp', '--dir', a.project], { env: a.env });
+    s.children.push(child);
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'claude-code' } } })}\n`);
     const from = events.ana.length;
     await until(() => events.ana.slice(from).some((e) => e.type === 'member' && e.member.working));

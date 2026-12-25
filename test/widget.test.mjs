@@ -21,7 +21,7 @@ function widget(t, pc, extra) {
   w.call = (call, ...args) => new Promise((yes, no) => { waiting.set(++n, (m) => (m.error ? no(new Error(m.error)) : yes(m.result))); child.send({ id: n, call, args }); });
   w.limits = (pct, week = 10) => w.call('setLimits', { status: 'ok', fetchedAt: Date.now(), fiveHour: { pct, resetsAt: Date.now() + 3600_000 }, week: { pct: week, resetsAt: Date.now() + 86_400_000 } });
   w.stop = () => new Promise((r) => { child.on('exit', r); child.kill(); });
-  t.after(() => child.kill());
+  pc.children.push(child);
   return w;
 }
 const team = (w) => w.state?.teams[0];

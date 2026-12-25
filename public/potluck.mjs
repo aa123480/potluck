@@ -44,6 +44,9 @@ const clean = (text) => String(text).replace(/[^\P{Cc}\n\t]/gu, ''); // no contr
 const git = (dir, ...args) => {
   try { return execFileSync('git', args, { cwd: dir, encoding: 'utf8', maxBuffer: 64 * MB, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }); } catch { return ''; }
 };
+/** Where a path really is: links followed, and Windows short names such as RUNNER~1 written out. */
+const realPath = (p) => { try { return realpathSync.native(p); } catch { return path.resolve(p); } };
+const isOutside = (rel) => rel.startsWith('..') || path.isAbsolute(rel);
 const projectRoot = (dir) => realpathSync(git(dir, 'rev-parse', '--show-toplevel').trim() || dir);
 export const readConfig = () => { try { return JSON.parse(readFileSync(CONFIG, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return {}; throw e; } };
 
@@ -251,7 +254,7 @@ const list = (folder) => { try { return readdirSync(folder); } catch { return []
 export function sessionLogs(root, dir, wanted) {
   const found = [];
   const add = (agent, file) => { try { found.push({ agent, file, at: statSync(file).mtimeMs }); } catch { /* removed meanwhile */ } };
-  const real = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
+  const real = realPath;
   const seen = new Map();
   /** Did it run in this project or a folder of it? Not in a parent folder or a nested repo: those are other work. */
   const here = (raw) => {
@@ -344,10 +347,11 @@ function gitState(root) {
 }
 
 function attach(root, file, { insideOnly = false } = {}) {
-  let real;
-  try { real = realpathSync(path.resolve(root, file)); } catch { throw new Stop(`No such file: ${file}`); }
-  const rel = path.relative(realpathSync(root), real);
-  if (insideOnly && (rel.startsWith('..') || path.isAbsolute(rel))) throw new Stop(`${file} is outside the project, so it was not sent.`);
+  const wanted = path.resolve(root, file);
+  const real = realPath(wanted);
+  // Before saying whether it exists, which an agent has no business knowing about files elsewhere.
+  if (insideOnly && isOutside(path.relative(realPath(root), real)) && (existsSync(wanted) || isOutside(path.relative(root, wanted)))) throw new Stop(`${file} is outside the project, so it was not sent.`);
+  if (!existsSync(wanted)) throw new Stop(`No such file: ${file}`);
   if (isSecretFile(file) || isSecretFile(real)) throw new Stop(`${file} looks like it holds secrets, so it was not sent.`);
   if (!statSync(real).isFile()) throw new Stop(`${file} is not a file.`);
   if (statSync(real).size > 10 * MB) throw new Stop(`${file} is over 10 MB. Push it to the repo instead.`);
@@ -423,7 +427,11 @@ export function buildPacket({ root, dir, title, note, written, session, diff = t
     section('Code', lines.join('\n'));
   }
   if (session) {
-    const rel = (f) => { const r = path.relative(root, path.resolve(root, f)); return r.startsWith('..') || path.isAbsolute(r) ? null : r.replaceAll('\\', '/'); };
+    const rel = (f) => {
+      const file = path.resolve(root, f);
+      const r = [path.relative(root, file), path.relative(realPath(root), path.join(realPath(path.dirname(file)), path.basename(file)))].find((x) => !isOutside(x));
+      return r?.replaceAll('\\', '/');
+    };
     section('Files the agent edited', session.files.map(rel).filter(Boolean).map((f) => `- \`${f}\``).join('\n'));
     section('Plan at the end of the session', session.todos?.map((t) => `- [${t.status === 'completed' ? 'x' : ' '}] ${t.content}${t.status === 'in_progress' ? ' (in progress)' : ''}`).join('\n'));
     const { first, kept, skipped } = trimTurns(session.turns);
@@ -681,7 +689,7 @@ async function serveMcp(dir) {
         const client = String(m.params?.clientInfo?.name ?? '').toLowerCase();
         room.agent = ['claude', 'codex', 'gemini', 'copilot', 'cursor'].find((n) => client.includes(n));
         if (room.agent) room.call('PATCH', '/api/me', { agent: room.agent }).catch(() => {}); // move to that AI's island
-        return { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'potluck', version: '0.7.2' }, instructions: 'Potluck passes context between teammates in this project. When the user mentions their team, a handoff or continuing someone\'s work, start with team_status.' };
+        return { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'potluck', version: '0.7.3' }, instructions: 'Potluck passes context between teammates in this project. When the user mentions their team, a handoff or continuing someone\'s work, start with team_status.' };
       }
       if (m.method === 'ping') return {};
       if (m.method === 'tools/list') return { tools: TOOLS };

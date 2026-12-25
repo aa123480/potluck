@@ -1,6 +1,6 @@
 {
   "name": "potluck",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "private": true,
   "type": "module",
   "description": "Hand your AI agent's context to a teammate's agent.",
@@ -12,6 +12,6 @@
   "scripts": {
     "start": "node server.mjs",
     "widget": "npm --prefix widget install && npm --prefix widget start",
-    "test": "node --test \"test/*.test.mjs\""
+    "test": "node --test --test-timeout=120000 \"test/*.test.mjs\""
   }
 }

@@ -13,14 +13,15 @@ export const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=T', '
 
 export async function setup(t, { encrypted = false } = {}) {
   const key = encrypted ? newKey() : '';
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'potluck-test-')));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'potluck-test-')));
   const options = { dataDir: join(dir, 'data') };
   let app = createPotluck(options);
   const listen = (port) => new Promise((r) => app.server.listen(port, '127.0.0.1', r));
   await listen(0);
   const { port } = app.server.address();
   const base = `http://127.0.0.1:${port}`;
-  t.after(async () => { await app.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+  const children = []; // stopped first: one left running, by a failed test too, keeps its folder in use and the whole run alive
+  t.after(async () => { for (const c of children) c.kill(); await app.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
   const api = async (method, path, body, token, expected = 200) => {
     const res = await fetch(base + path, { method, body: body && JSON.stringify(body), headers: { Authorization: `Bearer ${token}`, Connection: 'close' } });
     const value = await res.json();
@@ -35,7 +36,7 @@ export async function setup(t, { encrypted = false } = {}) {
   const ana = await api('POST', '/api/rooms', { name: 'Hack', memberName: 'Ana', goal: 'Ship it', encrypted });
   const ben = await api('POST', `/api/rooms/${ana.code}/join`, { memberName: 'Ben' });
   const cy = await api('POST', `/api/rooms/${ana.code}/join`, { memberName: 'Cy' });
-  return { dir, base, key, api, snap, ana, ben, cy, restart: async () => { await app.close(); app = createPotluck(options); await listen(port); } };
+  return { children, dir, base, key, api, snap, ana, ben, cy, restart: async () => { await app.close(); app = createPotluck(options); await listen(port); } };
 }
 /** One person's laptop: own checkout, own config folders. */
 export function laptop(s, name) {
@@ -52,7 +53,7 @@ export function laptop(s, name) {
     child.on('close', (status) => done({ status, out }));
   });
   const join_ = async (who, ...flags) => { const r = await run('join', s.base, (await s.api('POST', '/api/pair', {}, who.token)).pair + (s.key && `.${s.key}`), ...flags); assert.equal(r.status, 0, r.out); };
-  return { root, project, env, run, join: join_ };
+  return { root, project, env, run, join: join_, children: s.children };
 }
 export const jsonl = (rows) => rows.map((r) => JSON.stringify(r)).join('\n');
 export function claudeLog(pc) {
