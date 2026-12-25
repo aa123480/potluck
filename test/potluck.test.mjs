@@ -172,7 +172,7 @@ test('agents hand over through MCP, and presence shows while the session is open
   const rpc = (method, params) => new Promise((r) => { waiting.set(++n, r); child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: n, method, params })}\n`); });
   const tool = async (name, args) => { const r = await rpc('tools/call', { name, arguments: args }); return { text: r.content[0].text, isError: r.isError }; };
   await rpc('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'claude-code' } });
-  assert.equal((await rpc('tools/list')).tools.length, 5);
+  assert.equal((await rpc('tools/list')).tools.length, 6);
   assert.match((await tool('team_status', {})).text, /@ben/);
   const share = (extra) => tool('share_handoff', { title: 'Login', summary: 'Form is done.', to: [{ handle: 'ben', part: 'tests' }], ...extra });
   assert.match((await share({ files: ['.env'] })).text, /secrets/);
@@ -399,6 +399,12 @@ test('an encrypted team: everything works and the server never holds it in the c
   git(b.project, 'apply', join(folder, 'uncommitted.patch'));
   assert.equal(readFileSync(join(b.project, 'SECRET-FILE-NAME.txt'), 'utf8').trim(), 'SECRET-FILE-BODY');
 
+  assert.equal((await b.run('stuck', '1')).status, 1, 'being stuck needs a reason');
+  assert.equal((await b.run('stuck', '1', '--note', 'SECRET-REASON')).status, 0);
+  assert.match((await a.run('status')).out, /Ben: stuck, "SECRET-REASON"/);
+  assert.equal((await b.run('done', '1', '--note', 'SECRET-RESULT')).status, 0);
+  assert.match((await a.run('status')).out, /Ben: done, "SECRET-RESULT"/);
+
   await new Promise((r) => setTimeout(r, 700)); // let the server save
   const data = join(s.dir, 'data');
   const disk = readdirSync(data, { recursive: true }).filter((f) => f.endsWith('.json')).map((f) => readFileSync(join(data, f), 'utf8')).join('');
@@ -433,10 +439,31 @@ test('sealed things cannot be read with another key, moved, or forged by the ser
   assert.equal((await answer(one.sealed.head, { sealed: one.sealed.packet })).packet.body, 'one');
   await assert.rejects(answer(one.sealed.head, { sealed: two.sealed.packet }), /cannot be decrypted/);
   await assert.rejects(answer(one.sealed.head, { body: 'INJECTED', files: [] }), /cannot be decrypted/);
+  // A note cannot be moved to another status or handoff.
+  const { note } = await sealRequest(key, 'ROOM', 'POST', '/api/handoffs/1/status', { status: 'stuck', note: 'no key' });
+  const shown = async (id, status) => (await openResponse(key, 'ROOM', 'POST', `/api/handoffs/${id}/status`, { id, head: one.sealed.head, to: [{ member: 'x', status, note }] })).to[0].note;
+  assert.deepEqual([await shown(1, 'stuck'), await shown(1, 'done'), await shown(2, 'stuck')], ['no key', '', '']);
   // Names chosen by a teammate are made safe on arrival, since the server cannot see them.
   const evil = await sealRequest(key, 'ROOM', 'POST', '/api/handoffs', { title: 'T', body: 'B', to: [], files: [{ name: '..\\..\\evil.sh', data: 'aGk=' }, { name: 'CON.txt', data: 'aGk=' }] });
   const names = (await answer(evil.sealed.head, { sealed: evil.sealed.packet })).packet.files.map((f) => f.name);
   assert.deepEqual(names, ['evil.sh', '_CON.txt']);
+});
+
+test('doctor finds what is missing and says when all is well', async (t) => {
+  const s = await setup(t, { encrypted: true });
+  const a = laptop(s, 'ana');
+  let r = await a.run('doctor');
+  assert.equal(r.status, 1);
+  assert.match(r.out, /FIX +This folder is not connected/);
+  await a.join(s.ana);
+  claudeLog(a);
+  r = await a.run('doctor');
+  assert.equal(r.status, 0, r.out);
+  for (const line of [/ok +Last session: claude/, /live updates work/, /this computer has the key/, /Ready to go/]) assert.match(r.out, line);
+  await s.api('DELETE', '/api/link', null, s.ana.token);
+  r = await a.run('doctor');
+  assert.equal(r.status, 1);
+  assert.match(r.out, /disconnected from the team/);
 });
 
 test('the npx entry point runs the command line tool and the server', async (t) => {

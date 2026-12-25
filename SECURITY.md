@@ -13,7 +13,7 @@ sealed with AES-256-GCM.
 
 | The server cannot read | The server can read |
 |---|---|
-| Handoffs: title, context, parts, files, branch and commit | Team name, goal and repo link |
+| Handoffs: title, context, parts, notes, files, branch and commit | Team name, goal and repo link |
 | Messages | People's names and which AI they use |
 | Your branch and the names of files you are changing | Who sent what to whom, when, and how large it was |
 | Sessions packed from the web page or widget | Out-of-usage marks and usage percentages |

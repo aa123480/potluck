@@ -14,6 +14,8 @@ teammate the part they should finish. Everyone keeps their own account and their
 - **Lifeboat.** When your AI hits its limit, Potluck notices and offers to pack up your session from the web page. You
   read and edit it, then send it.
 
+- **Fair shares.** The open steps of your plan are divided among teammates who still have usage. More left, more steps.
+- **You hear back.** Teammates mark their part done or stuck, with a note. You can get a notification or have it read aloud.
 - **Desktop widget.** Your Claude usage always in view. It keeps your session packed, and sends it to your team when you
   hit your limit.
 
@@ -26,6 +28,15 @@ Node 22 or newer, nothing to install:
     npx -y github:aa123480/potluck serve
 
 or, from a copy of this repo, `npm start`.
+
+Just looking? Open the page and press **Try the demo**. It runs in your browser with made-up teammates.
+
+**No server?** Run it on a laptop and get a public `https` address for the day, free and without an account. This needs
+[cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) installed:
+
+    npx -y github:aa123480/potluck serve --public
+
+Keep that laptop awake and online. The address changes each time you start it, and teams must then be started again.
 
 Open the printed address, create an island and send your team the invite link. Teammates must be able to reach that
 address: use the "Same network" one, or put an HTTPS tunnel in front of port 4321 (campus Wi-Fi often blocks direct
@@ -52,6 +63,9 @@ process between requests, such as Vercel functions, will not work: Potluck keeps
 
 In the web app choose **Connect my computer** and run the two lines in your project folder. The second one prints the
 line that adds Potluck to Claude Code, Codex, Gemini CLI or Copilot CLI.
+
+If something doesn't work, run `node ~/.potluck/potluck.mjs doctor` in your project folder. It checks everything and says
+how to fix what is wrong.
 
 To run the tool from GitHub and not from the server you are joining, use one line instead (needs git):
 
@@ -103,6 +117,11 @@ usually better.
 To pick up, ask your agent to "get my Potluck handoff and continue with my part", or run
 `node ~/.potluck/potluck.mjs pull`. Files land in `.potluck/`, which is kept out of git.
 
+When you finish, or can't, tell the sender. Your agent can do this too:
+
+    node ~/.potluck/potluck.mjs done 3 --note "Form works, pushed to login"
+    node ~/.potluck/potluck.mjs stuck 3 --note "Which password rules do you want?"
+
 ## Good to know
 
 - Code still travels through GitHub. Potluck warns you about commits you have not pushed.
@@ -144,6 +163,9 @@ made or endorsed by any of them.
 
 [Coopagents](https://github.com/Weichenleeeee123/coopagents) lets teammates' agents talk to each other directly through
 MCP, with the agents writing the messages. Potluck's focus is the moment an agent can no longer write anything.
+
+[TerminalX26](https://github.com/Aaru1801/TerminalX26), a hackathon project, sends tasks to teammates' laptops. It inspired
+the setup check, the demo, the quick public address, spoken updates, "stuck" and usage-aware sharing. No code was copied.
 
 ## Feedback
 

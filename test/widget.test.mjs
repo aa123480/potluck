@@ -4,7 +4,7 @@ import { fork } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { splitPlan } from '../widget/src/harbor.mjs';
+import { openSteps, splitPlan, whoCanHelp } from '../public/plan.mjs';
 import { openResponse, sealRequest } from '../public/seal.mjs';
 import { claudeLog, git, laptop, setup } from './helpers.mjs';
 
@@ -172,7 +172,13 @@ test('in an encrypted team the widget sends and receives, and the server sees ne
 
 test('open steps are shared out in order', () => {
   const todo = (content, status = 'pending') => ({ content, status });
-  assert.deepEqual(splitPlan([todo('a', 'completed'), todo('b'), todo('c'), todo('d')], ['x', 'y']), [{ member: 'x', part: 'b; c' }, { member: 'y', part: 'd' }]);
-  assert.deepEqual(splitPlan(null, ['x']), [{ member: 'x', part: '' }]);
+  const steps = openSteps([todo('a', 'completed'), todo('b'), todo('c'), todo('d')]);
+  const parts = (...people) => splitPlan(steps, people).map((p) => p.part);
+  const x = { id: 'x' };
+  assert.deepEqual(splitPlan(steps, [x, { id: 'y' }]), [{ member: 'x', part: 'b; c' }, { member: 'y', part: 'd' }]);
+  assert.deepEqual(splitPlan(openSteps(null), [x]), [{ member: 'x', part: '' }]);
+  assert.deepEqual(parts({ id: 'x', usage: { pct: 90 } }, { id: 'y', usage: { pct: 10 } }), ['b', 'c; d'], 'more usage left, more steps');
+  assert.deepEqual(parts({ id: 'x', outOfUsage: true }, { id: 'y', outOfUsage: true }), ['b; c', 'd'], 'no step is lost when nobody has usage');
+  assert.deepEqual(whoCanHelp([{ id: 'x', outOfUsage: true }, { id: 'y' }]).map((m) => m.id), ['y']);
 });
 });

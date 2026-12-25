@@ -52,6 +52,7 @@ export function safeNames(files) {
     return { name, data: String(f.data) };
   });
 }
+const STATUS = /^\/api\/handoffs\/(\d+)\/status$/;
 const string = (value, max = Infinity) => (typeof value === 'string' ? value.slice(0, max) : '');
 const rawSize = (body, files) => encoder.encode(body).length + files.reduce((n, f) => n + Math.floor(f.data.length * 0.75), 0);
 
@@ -86,6 +87,11 @@ export async function sealRequest(key, code, method, path, body) {
       sealed: { head: await seal(key, head, `${code}:handoff`), packet: await seal(key, { ref, body: text, files: safe }, `${code}:packet`) },
     };
   }
+  const about = path.match(STATUS);
+  if (about && body.note) {
+    // Bound to the handoff and the status, so "stuck: …" cannot be shown as "done: …".
+    return { ...body, note: await seal(key, { status: body.status, text: string(body.note, LIMIT.part).trim() }, `${code}:note:${about[1]}`) };
+  }
   if (method === 'POST' && /^\/api\/pack\/[^/]+$/.test(path)) return { sealed: await seal(key, body, `${code}:draft`) };
   return body;
 }
@@ -94,10 +100,11 @@ export async function sealRequest(key, code, method, path, body) {
 // A team with a key accepts nothing unsealed from the server, apart from its own system messages.
 async function openHandoff(key, code, handoff) {
   const head = await tryUnseal(key, handoff.head, `${code}:handoff`);
-  if (!head) return { ...handoff, unreadable: true, title: 'This handoff cannot be decrypted', branch: '', commit: '', files: [], to: handoff.to.map((t) => ({ ...t, part: '' })) };
+  if (!head) return { ...handoff, unreadable: true, title: 'This handoff cannot be decrypted', branch: '', commit: '', files: [], to: handoff.to.map((t) => ({ ...t, part: '', note: '' })) };
   const to = await Promise.all(handoff.to.map(async (t) => {
     const part = t.part ? await tryUnseal(key, t.part, `${code}:part`) : null;
-    return { ...t, part: part?.ref === head.ref ? string(part.text, LIMIT.part) : '' };
+    const note = t.note ? await tryUnseal(key, t.note, `${code}:note:${handoff.id}`) : null;
+    return { ...t, part: part?.ref === head.ref ? string(part.text, LIMIT.part) : '', note: note?.status === t.status ? string(note.text, LIMIT.part) : '' };
   }));
   return {
     ...handoff, to, ref: head.ref, title: string(head.title, LIMIT.title), branch: string(head.branch, 200), commit: string(head.commit, 200), size: Number(head.size) || 0,
@@ -143,7 +150,7 @@ export async function openResponse(key, code, method, path, value) {
     if (handoff.unreadable || packet?.ref !== handoff.ref) throw new Error('This handoff cannot be decrypted with your team’s key.');
     return { handoff, packet: { body: string(packet.body), files: safeNames(packet.files ?? []) } };
   }
-  if (path === '/api/handoffs' || /^\/api\/handoffs\/\d+\/status$/.test(path)) return openHandoff(key, code, value);
+  if (path === '/api/handoffs' || STATUS.test(path)) return openHandoff(key, code, value);
   if (path === '/api/me') return openMember(key, code, value);
   if (path === '/api/messages') return openMessage(key, code, value);
   return value;

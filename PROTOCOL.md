@@ -12,7 +12,7 @@ Member  { id, name, handle, seat: 0-7, online, linked, agent: "claude"|"codex"|"
           working, widget, outOfUsage, usage: { pct: 0-100, resetsAt: ms|null } | null, git: { branch, commit, ahead, changed: [path] } | null, seenAt }
 Message { id, ts, from: memberId|null, kind: "chat"|"system", via: "web"|"agent", text }
 Handoff { id: 1,2…, ts, from, title, agent, branch, commit, auto, size, files: [{ name, size }],
-          to: [{ member, part, status: "waiting"|"picked"|"done", ts }] }
+          to: [{ member, part, status: "waiting"|"picked"|"stuck"|"done", note, ts }] }
 Packet  { body: markdown, files: [{ name, data: base64 }] }
 ```
 `online`: a browser tab or agent session is open. `linked`: a computer is connected. `working`: an agent session
@@ -30,13 +30,13 @@ Packet  { body: markdown, files: [{ name, data: base64 }] }
 | `PATCH /api/room` | any | `{ name?, goal?, repo? }` → Room |
 | `PATCH /api/me` | any | `{ agent?, outOfUsage?, git?, usage? }` → Member; `usage` only from your computer |
 | `POST /api/pack` | web | asks your own computer to pack up its last session → `{ id }` |
-| `POST /api/pack/:id` | your computer | `{ title, body, files, warnings, agent, branch, commit }` or `{ error }` |
+| `POST /api/pack/:id` | your computer | `{ title, body, files, warnings, steps, agent, branch, commit }` or `{ error }` |
 | `POST /api/messages` | any | `{ text }` → Message |
 | `POST /api/handoffs` | any | `{ title, body, files?, to: [{ member: id or handle, part? }], agent?, branch?, commit?, auto? }` → Handoff |
 | `GET /api/handoffs/:id` | any | → `{ handoff, packet }` |
-| `POST /api/handoffs/:id/status` | recipient | `{ status: "picked"|"done" }` → Handoff |
+| `POST /api/handoffs/:id/status` | recipient | `{ status: "picked"|"stuck"|"done", note? }` → Handoff; `stuck` needs a note |
 | `DELETE /api/handoffs/:id` | sender | removes it and its files |
-| `GET /api/events` | any | SSE; `?agent=1` marks an agent session, `?widget=1` the widget |
+| `POST /api/events` | any | SSE (`GET` works too, but Cloudflare's free tunnels hold it back); `?agent=1` marks an agent session, `?widget=1` the widget |
 
 `agent` decides which island someone lives on. An agent session sets it when it starts.
 
@@ -55,6 +55,7 @@ is the part after the dot in `#join=CODE.KEY` and in `join <server> PAIR.KEY`.
 | `POST /api/messages` | `{ sealed }` | `{ text }` (`message`) |
 | `PATCH /api/me` | `{ git: { sealed } }` | the git object (`git`) |
 | `POST /api/handoffs` | `{ to: [{ member, part }], agent?, auto?, sealed: { head, packet } }` | `head` `{ ref, title, branch, commit, size, files }` (`handoff`), `packet` `{ ref, body, files }` (`packet`), each `part` `{ ref, text }` (`part`) |
+| `POST /api/handoffs/:id/status` | `{ status, note: sealed }` | `{ status, text }` (`note:<handoff id>`) |
 | `POST /api/pack/:id` | `{ sealed }` | the draft, or `{ error }` (`draft`) |
 
 `ref` is random and the same in every piece of one handoff. Clients that hold a key ignore anything unsealed except

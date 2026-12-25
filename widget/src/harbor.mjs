@@ -9,7 +9,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const bundled = existsSync(fileURLToPath(new URL('./shared/potluck.mjs', import.meta.url)));
-const core = await import(bundled ? './shared/potluck.mjs' : '../../public/potluck.mjs');
+const shared = (name) => import(`${bundled ? './shared' : '../../public'}/${name}`);
+const core = await shared('potluck.mjs');
+const { openSteps, splitPlan, whoCanHelp } = await shared('plan.mjs');
 
 const ms = (name, fallback) => Number(process.env[name]) || fallback;
 const TICK_MS = ms('POTLUCK_TICK_MS', 10_000);
@@ -18,13 +20,6 @@ const DELAY_MS = ms('POTLUCK_DELAY_MS', 60_000); // time to say no before an aut
 const RECENT_MS = 30 * 60_000; // only a session in use when the limit hit is handed over
 const FRESH_MS = 10 * 60_000; // older plan numbers are not trusted
 const WINDOW_MS = 5 * 3600_000;
-
-/** Give each person a run of neighbouring open steps, so related steps stay together. */
-export function splitPlan(todos, people) {
-  const open = (todos ?? []).filter((t) => t.status !== 'completed').map((t) => t.content);
-  const each = Math.ceil(open.length / people.length);
-  return people.map((member, i) => ({ member, part: open.slice(i * each, (i + 1) * each).join('; ').slice(0, 1000) }));
-}
 
 export class Harbor {
   constructor(onChange) {
@@ -70,10 +65,7 @@ export class Harbor {
   }
   mates = (seat) => seat.snap?.members.filter((m) => m.id !== seat.snap.you) ?? [];
   /** Teammates who can still work; everyone if nobody can. */
-  recipients(seat) {
-    const ready = this.mates(seat).filter((m) => !m.outOfUsage);
-    return ready.length ? ready : this.mates(seat);
-  }
+  recipients(seat) { return whoCanHelp(this.mates(seat)); }
 
   // ---------- connections ----------
   sync() {
@@ -95,7 +87,7 @@ export class Harbor {
     const { signal } = seat.abort;
     for (let wait = 1000; !signal.aborted; wait = Math.min(wait * 2, 30_000)) {
       try {
-        const res = await fetch(`${seat.room.server}/api/events?widget=1`, { headers: { Authorization: `Bearer ${seat.room.token}` }, signal });
+        const res = await core.subscribe(seat.room, 'widget', signal);
         if (res.status === 401) { seat.revoked = true; clearTimeout(seat.timer); seat.departure = null; return this.emit(); }
         if (res.ok) for await (const event of core.readEvents(res.body)) {
           wait = 1000;
@@ -222,7 +214,7 @@ export class Harbor {
     try {
       const p = this.pack(seat);
       const { id } = await seat.room.call('POST', '/api/handoffs', {
-        title: p.title, body: p.body, files: p.files, agent: p.agent, branch: p.branch, commit: p.commit, auto: true, to: splitPlan(p.todos, to.map((m) => m.id)),
+        title: p.title, body: p.body, files: p.files, agent: p.agent, branch: p.branch, commit: p.commit, auto: true, to: splitPlan(openSteps(p.todos), to),
       });
       seat.sent = { id, at: Date.now(), to: to.map((m) => m.name) };
       this.handle(seat);

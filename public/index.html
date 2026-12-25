@@ -46,6 +46,7 @@
       <label>GitHub repo (optional) <input name="repo" type="url" maxlength="300" placeholder="https://github.com/…"></label>
       <button class="primary">Start</button>
       <button type="button" class="plain" data-do="to-code">I have an invite code</button>
+      <button type="button" data-do="demo">Try the demo, no sign-up</button>
     </form>
     <form id="code-form" hidden>
       <label>Invite link or code <input name="code" maxlength="400" autocapitalize="off" autocomplete="off" required></label>
@@ -62,6 +63,7 @@
       <button data-do="toggle-out" id="out-button" aria-pressed="false">I’m out of usage</button>
       <a href="https://github.com/aa123480/potluck/issues/new?template=feedback.md" target="_blank" rel="noopener noreferrer">Feedback</a>
     </nav>
+    <p id="demo-bar" hidden>Demo with made-up teammates. Nothing leaves this page. <button class="plain" data-do="leave-demo">Start a real team</button></p>
     <p id="offline" role="status" hidden>Reconnecting…</p>
   </header>
 

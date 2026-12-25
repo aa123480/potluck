@@ -311,6 +311,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
         title: line(body.title, 120, 'Title'), body: typeof body.body === 'string' ? body.body : '', files: readFiles(body.files),
         agent: agentOf(body.agent ?? ''), branch: line(body.branch, 200, 'Branch', false), commit: line(body.commit, 200, 'Commit', false),
         warnings: (Array.isArray(body.warnings) ? body.warnings : []).slice(0, 10).map((w) => line(w, 300, 'Warning', false)),
+        steps: (Array.isArray(body.steps) ? body.steps : []).slice(0, 50).map((s) => line(String(s).slice(0, 500), 500, 'Step', false)),
       };
       direct(me.id, 'web', { type: 'packed', id: param, draft });
       return { ok: true };
@@ -368,10 +369,12 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
     'POST /api/handoffs/:id/status': ({ room, me, param, body }) => {
       const handoff = findHandoff(room, param);
       const mine = handoff.to.find((t) => t.member === me.id) ?? fail(403, 'That handoff is not addressed to you.');
-      if (!['picked', 'done'].includes(body.status)) fail(400, 'status must be picked or done.');
+      if (!['picked', 'stuck', 'done'].includes(body.status)) fail(400, 'status must be picked, stuck or done.');
+      const note = !body.note ? '' : room.encrypted ? sealed(body.note, 9000, 'a note') : typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : fail(400, 'note must be text.');
+      if (body.status === 'stuck' && !note) fail(400, 'Say what is in the way.');
       // Opening finished work again must not mark it unfinished.
-      if (mine.status !== body.status && !(mine.status === 'done' && body.status === 'picked')) {
-        Object.assign(mine, { status: body.status, ts: Date.now() });
+      if ((mine.status !== body.status || note) && !(mine.status === 'done' && body.status === 'picked')) {
+        Object.assign(mine, { status: body.status, note, ts: Date.now() });
         broadcast(room, { type: 'handoff', handoff: viewHandoff(handoff) });
         save(room);
       }
@@ -460,7 +463,8 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
       const route = match(open, req.method, path);
       if (route) return json(200, await route.handler({ req, param: route.param, body: await readBody(req, LIMIT.smallBody) }));
       const session = () => sessions.get(hash((req.headers.authorization ?? '').replace(/^Bearer /, ''))) ?? fail(401, 'You are no longer connected to this team.');
-      if (req.method === 'GET' && path === '/api/events') return subscribe(req, res, session(), { 'agent=1': 'agent', 'widget=1': 'widget' }[query] ?? 'web');
+      // POST too, because Cloudflare's free tunnels hold back a stream that was asked for with GET.
+      if (['GET', 'POST'].includes(req.method) && path === '/api/events') return subscribe(req, res, session(), { 'agent=1': 'agent', 'widget=1': 'widget' }[query] ?? 'web');
       const action = match(authed, req.method, path) ?? fail(404, 'Not found.');
       session(); // before reading a large body
       const body = await readBody(req, /^\/api\/(handoffs$|pack\/)/.test(path) ? LIMIT.body : LIMIT.smallBody);
@@ -486,7 +490,7 @@ export function createPotluck({ dataDir = null, heartbeatMs = 15_000, trustProxy
   };
 }
 
-export function start() {
+export function start(ready) {
   const port = Number(process.env.PORT ?? 4321);
   const host = process.env.HOST ?? '0.0.0.0';
   const maxMb = Number(process.env.POTLUCK_MAX_MB ?? 2048);
@@ -503,6 +507,7 @@ export function start() {
     if (host === '0.0.0.0') for (const n of Object.values(networkInterfaces()).flat()) {
       if (n.family === 'IPv4' && !n.internal) console.log(`  Same network:   http://${n.address}:${port}`);
     }
+    ready?.(app.server.address().port);
   });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => { await app.close(); process.exit(0); });
 }

@@ -1,5 +1,7 @@
 import { createIsland, islandName, islandOf, seatColor } from './island.js';
 import { canSeal, newKey, openEvent, openResponse, sealRequest } from './seal.mjs';
+import { capacity, splitPlan, whoCanHelp } from './plan.mjs';
+import { startDemo } from './demo.js';
 
 const $ = (s) => document.querySelector(s);
 const island = createIsland($('#island'), $('#labels'));
@@ -30,11 +32,12 @@ async function copy(text, done = 'Copied') { try { await navigator.clipboard.wri
 const time = (ts) => { const d = new Date(ts); return d.toLocaleString([], { hour: '2-digit', minute: '2-digit', ...(d.toDateString() !== new Date().toDateString() && { month: 'short', day: 'numeric' }) }); };
 const size = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
-let session = null; // { code, token, key, abort }
+let session = null; // { code, token, key, abort } or, in the demo, { demo, abort }
 let state = null;
 async function api(method, path, body) {
   let res;
   const used = session;
+  if (used?.demo) return used.demo.request(method, path, body);
   const sent = used?.key && body !== undefined ? await sealRequest(used.key, used.code, method, path, body) : body;
   try {
     res = await fetch(path, { method, body: sent && JSON.stringify(sent), headers: { 'Content-Type': 'application/json', ...(used && { Authorization: `Bearer ${used.token}` }) } });
@@ -49,6 +52,8 @@ const attempt = (action) => async (...args) => { try { return await action(...ar
 // ---------- start screens ----------
 function showStart(form, lead, error) {
   document.body.dataset.screen = 'start';
+  document.title = 'Potluck';
+  $('#demo-bar').hidden = true;
   for (const s of ['#hud', '#panel']) $(s).hidden = true;
   $('#start').hidden = false;
   for (const f of ['join', 'create', 'code']) $(`#${f}-form`).hidden = f !== form;
@@ -73,8 +78,10 @@ async function route(error) {
   const code = raw?.toUpperCase();
   if (linkKey) store.setKey(code, linkKey);
   const key = linkKey ?? (code ? store.key(code) : '');
-  if (session && session.code === code) return;
-  if (session) { session.abort.abort(); session = state = null; }
+  if (session?.code && session.code === code) return;
+  if (session?.demo && location.hash === '#demo') return;
+  if (session) { session.abort.abort(); session = state = null; island.setMembers([]); island.setHandoffs([]); $('#dialog').close(); }
+  if (location.hash === '#demo') return enterDemo();
   if (!code) return showStart('create', undefined, error);
   const token = store.get(code);
   if (token) return enter(code, token, key);
@@ -86,15 +93,25 @@ async function route(error) {
     Object.assign($('#join-form').dataset, { code, key: room.encrypted ? key : '' });
   } catch (e) { showStart('code', undefined, e.message); }
 }
+const showRoom = () => {
+  $('#start').hidden = true;
+  document.body.dataset.screen = 'room';
+  for (const s of ['#hud', '#panel']) $(s).hidden = false;
+};
+function enterDemo() {
+  session = { abort: new AbortController() };
+  $('#demo-bar').hidden = false;
+  $('#offline').hidden = true;
+  showRoom();
+  session.demo = startDemo(apply, session.abort.signal);
+}
 function enter(code, token, key = '') {
   session = { code, token, key, abort: new AbortController() };
   store.set(code, token);
   store.setKey(code, key);
   // Replace a link that carries the key, so the key does not stay in the address bar.
   if (location.hash !== `#room=${code}`) history[location.hash.includes('.') ? 'replaceState' : 'pushState'](null, '', `#room=${code}`);
-  $('#start').hidden = true;
-  document.body.dataset.screen = 'room';
-  for (const s of ['#hud', '#panel']) $(s).hidden = false;
+  showRoom();
   stream(session);
 }
 function onSubmit(form, action) {
@@ -139,7 +156,7 @@ async function* readEvents(body) {
 async function stream(mine) {
   for (let wait = 500; session === mine;) {
     try {
-      const res = await fetch('/api/events', { headers: { Authorization: `Bearer ${mine.token}` }, signal: mine.abort.signal });
+      const res = await fetch('/api/events', { method: 'POST', headers: { Authorization: `Bearer ${mine.token}` }, signal: mine.abort.signal });
       if (session !== mine) return;
       if (res.status === 401) return leave('You are no longer connected to this island. Join again to continue.');
       if (!res.ok) throw new Error();
@@ -193,17 +210,52 @@ function apply(e) {
     put(state.handoffs, e.handoff);
     if (!before) {
       island.sent(e.handoff);
-      if (e.handoff.to.some((t) => t.member === state.you)) toast(`${nameOf(e.handoff.from)} sent you context: ${e.handoff.title}`);
+      if (e.handoff.to.some((t) => t.member === state.you)) announce(`${nameOf(e.handoff.from)} sent you context: ${e.handoff.title}`);
     } else for (const t of e.handoff.to) {
       const was = before.to.find((x) => x.member === t.member)?.status;
       if (was === t.status) continue;
       if (was === 'waiting') island.picked(e.handoff, t.member);
       if (t.status === 'done') island.done(t.member);
+      if (e.handoff.from !== state.you || t.member === state.you) continue;
+      if (t.status === 'done') announce(`${nameOf(t.member)} finished their part of “${e.handoff.title}”. ${t.note ?? ''}`);
+      if (t.status === 'stuck') announce(`${nameOf(t.member)} is stuck on “${e.handoff.title}”. ${t.note ?? ''}`);
     }
     island.setHandoffs(state.handoffs);
     renderHandoffs();
   }
   if (e.type === 'handoff-deleted') { state.handoffs = state.handoffs.filter((x) => x.id !== e.id); island.setHandoffs(state.handoffs); renderHandoffs(); }
+}
+
+// ---------- alerts ----------
+// Only live events are announced, so reconnecting never repeats old news.
+const alerts = {
+  get(name) { try { return localStorage.getItem(`potluck-${name}`) === '1'; } catch { return false; } },
+  set(name, on) { try { localStorage.setItem(`potluck-${name}`, on ? '1' : '0'); } catch { /* private window */ } },
+};
+/** Only a voice that works offline: the others send the text to a company, which would undo the encryption. */
+const offlineVoice = () => {
+  const voices = (globalThis.speechSynthesis?.getVoices() ?? []).filter((v) => v.localService);
+  return voices.find((v) => v.lang.startsWith(navigator.language.slice(0, 2))) ?? voices[0];
+};
+function announce(text) {
+  text = text.trim();
+  toast(text);
+  if (alerts.get('notify') && document.hidden && globalThis.Notification?.permission === 'granted') {
+    try { new Notification('Potluck', { body: text, icon: 'icon.svg', tag: text }).onclick = () => focus(); } catch { /* phones do not allow this */ }
+  }
+  const voice = alerts.get('speak') && offlineVoice();
+  if (voice) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(text), { voice, lang: voice.lang }));
+}
+async function setAlert(name, box) {
+  let problem = '';
+  if (box.checked && name === 'notify' && await Notification.requestPermission() !== 'granted') problem = 'Your browser is blocking notifications for this page.';
+  if (box.checked && name === 'speak') {
+    for (let i = 0; i < 10 && !offlineVoice(); i++) await new Promise((r) => setTimeout(r, 100)); // voices load late
+    if (offlineVoice()) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance('Updates will be read aloud.'), { voice: offlineVoice() }));
+    else problem = 'This browser has no offline voice, so the text would leave your computer. Left off.';
+  }
+  if (problem) { box.checked = false; toast(problem); }
+  alerts.set(name, box.checked);
 }
 
 // ---------- room ----------
@@ -254,7 +306,7 @@ function voyage(x) {
   const to = [...new Set(x.to.map((t) => isle(t.member)))].filter((k) => k !== from);
   return to.length ? `Shipped from ${islandName(from)} to ${to.map(islandName).join(' and ')}` : '';
 }
-const STATUS = { waiting: 'Waiting', picked: 'Picked up', done: 'Done' };
+const STATUS = { waiting: 'Waiting', picked: 'Picked up', stuck: 'Stuck', done: 'Done' };
 function renderHandoffs() {
   const list = [...state.handoffs].reverse();
   const waiting = list.filter((x) => x.to.some((t) => t.member === state.you && t.status === 'waiting')).length;
@@ -269,14 +321,25 @@ function handoffCard(x) {
   const prompt = `Use Potluck to get handoff #${x.id} from ${nameOf(x.from)}, read it, then continue with my part.`;
   return h('article', { class: `handoff${mine && mine.status !== 'done' ? ' mine' : ''}` },
     h('header', {}, h('h2', {}, `#${x.id} ${x.title}`), h('p', {}, chip(x.from), x.agent ? ` using ${AGENT[x.agent]}` : '', ' · ', h('time', { dateTime: new Date(x.ts).toISOString() }, time(x.ts)))),
-    h('ul', { class: 'parts' }, x.to.map((t) => h('li', {}, chip(t.member), h('span', { class: `status ${t.status}` }, STATUS[t.status]), t.part && h('p', {}, t.part)))),
+    h('ul', { class: 'parts' }, x.to.map((t) => h('li', {}, chip(t.member), h('span', { class: `status ${t.status}` }, STATUS[t.status]), t.part && h('p', {}, t.part), t.note && h('p', { class: `note ${t.status}` }, linked(t.note))))),
     voyage(x) && h('p', { class: 'meta' }, voyage(x)),
     h('p', { class: 'meta' }, [x.branch, x.files.length ? `${x.files.length} file${x.files.length > 1 ? 's' : ''}` : '', size(x.size)].filter(Boolean).join(' · ')),
     h('div', { class: 'actions' },
       mine && mine.status !== 'done' && (me().linked ? h('button', { class: 'primary', onclick: () => copy(prompt, 'Copied. Paste it into your agent.') }, 'Copy prompt for my agent') : h('button', { class: 'primary', onclick: attempt(() => read(x, true)) }, 'Open my context')),
       h('button', { onclick: attempt(() => read(x)) }, 'Read'),
-      mine && mine.status !== 'done' && h('button', { onclick: attempt(() => api('POST', `/api/handoffs/${x.id}/status`, { status: 'done' })) }, 'Mark done'),
+      mine && mine.status !== 'done' && h('button', { onclick: () => statusDialog(x, 'done') }, 'Mark done'),
+      mine && mine.status !== 'done' && mine.status !== 'stuck' && h('button', { onclick: () => statusDialog(x, 'stuck') }, 'I’m stuck'),
       x.from === state.you && h('button', { class: 'plain', onclick: () => confirmDialog(`Delete #${x.id}?`, 'The context and its files will be removed for everyone.', 'Delete', () => api('DELETE', `/api/handoffs/${x.id}`)) }, 'Delete')));
+}
+function statusDialog(x, status) {
+  const done = status === 'done';
+  showDialog(done ? `Finish #${x.id}` : `Stuck on #${x.id}`, h('form', { onsubmit: attempt(async (e) => {
+    e.preventDefault();
+    await api('POST', `/api/handoffs/${x.id}/status`, { status, note: e.target.elements.note.value });
+    $('#dialog').close();
+  }) },
+  h('label', {}, done ? 'What did you do? (optional)' : `What does ${nameOf(x.from)} need to know?`, h('textarea', { name: 'note', rows: 3, maxLength: 1000, required: !done, placeholder: done ? 'Where it is, and anything left out' : 'What is in the way, and what would help' })),
+  h('button', { class: 'primary' }, done ? 'Mark done' : 'Tell the team')));
 }
 async function read(x, pick) {
   const { packet } = await api('GET', `/api/handoffs/${x.id}`);
@@ -310,6 +373,9 @@ function renderTeam() {
     m.git && h('p', {}, `On ${m.git.branch || 'a detached commit'}${m.git.ahead ? `, ${m.git.ahead} commit${m.git.ahead > 1 ? 's' : ''} not pushed` : ''}`),
     m.git?.changed.length > 0 && h('ul', { class: 'files' }, m.git.changed.slice(0, 8).map((f) => h('li', {}, f)), m.git.changed.length > 8 && h('li', {}, `and ${m.git.changed.length - 8} more`)))),
   h('p', { class: state.room.encrypted ? 'meta' : 'warn' }, state.room.encrypted ? 'Encrypted: the server cannot read handoffs, messages or file names.' : 'Not encrypted: whoever runs this server can read what you share.'),
+  h('fieldset', { class: 'alerts' }, h('legend', {}, 'When context arrives, or someone finishes or gets stuck on yours'),
+    globalThis.Notification && h('label', { class: 'tick' }, h('input', { type: 'checkbox', checked: alerts.get('notify'), onchange: (e) => setAlert('notify', e.target) }), 'Notify me while I’m in another tab'),
+    globalThis.speechSynthesis && h('label', { class: 'tick' }, h('input', { type: 'checkbox', checked: alerts.get('speak'), onchange: (e) => setAlert('speak', e.target) }), 'Read it aloud')),
   h('button', { onclick: editRoom }, 'Edit team details'));
 }
 const tabs = [...document.querySelectorAll('[role=tab]')];
@@ -350,7 +416,10 @@ const SHARE = 'node "$HOME/.potluck/potluck.mjs" share --out';
 const actions = {
   'to-create': () => { history.replaceState(null, '', location.pathname); showStart('create'); },
   'to-code': () => showStart('code'),
+  demo() { location.hash = 'demo'; },
+  'leave-demo'() { history.replaceState(null, '', location.pathname); route(); },
   invite() {
+    if (session.demo) return realTeam();
     const link = `${origin}/#join=${session.code}${session.key ? `.${session.key}` : ''}`;
     const local = ['localhost', '127.0.0.1'].includes(location.hostname);
     showDialog('Invite your team', local && h('p', { class: 'warn' }, 'This link only works on this computer. Open Potluck through the network address printed where you started it, or an HTTPS tunnel, then invite from there.'),
@@ -358,6 +427,7 @@ const actions = {
       session.key ? h('p', {}, 'Send all of it: the end of the link is your team’s key.') : h('p', { class: 'warn' }, 'This team is not encrypted. Start a new one from an https address to encrypt it.'), command(link));
   },
   connect: attempt(async () => {
+    if (session.demo) return realTeam();
     if (me().linked) {
       showDialog('My computer', h('p', {}, 'Connected. In your project folder, hand over your last session with:'), command(SHARE),
         h('p', {}, 'Name people and their parts by adding, for example:'), command(`--part "${state.members.find((m) => m.id !== state.you)?.handle ?? 'ben'}=finish the login page"`),
@@ -371,8 +441,19 @@ const actions = {
   }),
   send: () => sendDialog(),
 };
+const realTeam = () => showDialog('This is the demo', h('p', {}, 'Your teammates here are made up. Start a real team to invite people and connect your computer.'),
+  h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: actions['leave-demo'] }, 'Start a real team')));
 function sendDialog(draft) {
     const others = state.members.filter((m) => m.id !== state.you);
+    const steps = draft?.steps ?? [];
+    const helpers = whoCanHelp(others);
+    const box = (form, kind, m) => form.elements[`${kind}-${m.id}`];
+    /** Share the open steps of the plan among whoever is ticked, until someone edits a part by hand. */
+    const share = (form) => {
+      if (!steps.length || form.dataset.edited) return;
+      const parts = new Map(splitPlan(steps, others.filter((m) => box(form, 'to', m).checked)).map((p) => [p.member, p.part]));
+      for (const m of others) box(form, 'part', m).value = parts.get(m.id) ?? '';
+    };
     if (!others.length) return actions.invite();
     showDialog(draft ? 'Check and send' : 'Send context',
       draft && h('p', {}, 'This is exactly what your team will be able to read. Edit anything you don’t want to share.'),
@@ -397,10 +478,13 @@ function sendDialog(draft) {
       }) },
       h('label', {}, 'Title', h('input', { name: 'title', maxLength: 120, required: true, value: draft?.title ?? '' })),
       h('label', {}, 'Context', h('textarea', { name: 'body', rows: draft ? 12 : 6, required: true, value: draft?.body ?? '', placeholder: 'What is done, what is left, and anything they need to know' })),
-      h('fieldset', {}, h('legend', {}, 'Who finishes what'), others.map((m) => h('div', { class: 'who' }, h('label', {}, h('input', { type: 'checkbox', name: `to-${m.id}`, checked: true }), chip(m.id)), h('input', { name: `part-${m.id}`, maxLength: 1000, placeholder: 'Their part', 'aria-label': `Part for ${m.name}` })))),
+      h('fieldset', {}, h('legend', {}, 'Who finishes what'), steps.length > 0 && h('p', { class: 'meta' }, 'The open steps of your plan are shared out. People with more usage left get more. Change anything you like.'),
+        others.map((m) => h('div', { class: 'who' }, h('label', {}, h('input', { type: 'checkbox', name: `to-${m.id}`, checked: helpers.includes(m), onchange: (e) => share(e.target.form) }), h('span', { class: 'mate-why' }, chip(m.id), h('small', {}, capacity(m).why))),
+          h('input', { name: `part-${m.id}`, maxLength: 1000, placeholder: 'Their part', 'aria-label': `Part for ${m.name}`, oninput: (e) => { e.target.form.dataset.edited = '1'; } })))),
       draft?.files.map((f, i) => h('label', { class: 'tick' }, h('input', { type: 'checkbox', name: `packed-${i}`, checked: true }), `Include ${f.name} (${size(f.data.length * 0.75)})`)),
       h('label', {}, draft?.files.length ? 'More files' : 'Files', h('input', { name: 'files', type: 'file', multiple: true })),
       h('button', { class: 'primary' }, 'Send')));
+    share($('#dialog form'));
 }
 async function link() {
   const { pair } = await api('POST', '/api/pair');
