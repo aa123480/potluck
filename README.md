@@ -42,23 +42,40 @@ Open the printed address, create an island and send your team the invite link. T
 address: use the "Same network" one, or put an HTTPS tunnel in front of port 4321 (campus Wi-Fi often blocks direct
 connections). Prefer HTTPS, because plain HTTP can be read by others on the network.
 
-## Put it online
+## Host it yourself
 
-On any Linux machine with Docker, using a free Tailscale account for the public HTTPS link:
+There is no shared Potluck server: everyone runs their own, and nothing connects to the author's. Any computer that stays
+on will do, such as a Linux box or a Mac mini.
+
+**1. Get the code.** You need git and Docker ([Docker Desktop](https://docs.docker.com/desktop/) on a Mac).
+
+    git clone https://github.com/aa123480/potluck
+    cd potluck
+
+**2. Choose an owner password**, 12 characters or more, and put it in a file named `.env` in that folder:
+
+    POTLUCK_OWNER_KEY=a-long-password-only-you-know
+
+Only someone with this password can start a team on your server. People you send an invite link to can join that team, and
+nobody else can get in. Without the password, anyone who finds the address can start teams.
+
+**3. Start it**, using a free Tailscale account for the public HTTPS link:
 
     docker compose run --rm --entrypoint "sh /config/login.sh" tailscale
     docker compose up -d --build
 
-The first command prints a link; open it to approve the machine. It is needed only once. Potluck is then at `https://potluck.<your-tailnet>.ts.net`; teammates
-do not need Tailscale. If Funnel is off for your tailnet, `docker compose logs tailscale` says how to turn it on.
+The first command prints a link; open it to approve the machine. It is needed only once. Potluck is then at
+`https://potluck.<your-tailnet>.ts.net`; teammates do not need Tailscale. Only Potluck is put online, not the rest of your
+computer. If Funnel is off for your tailnet, `docker compose logs tailscale` says how to turn it on.
 
-**Keep it to yourself.** Anyone who finds the address could start a team on your server. To stop that, put a password of 12 or
-more characters in a file named `.env` next to `compose.yaml`, then run `docker compose up -d` again:
+On a Mac, turn on "Prevent automatic sleeping when the display is off" (System Settings, Energy) and let Docker Desktop
+start when you sign in.
 
-    POTLUCK_OWNER_KEY=a-long-password-only-you-know
+**Without Docker or Tailscale**, for a home or office network:
 
-Now only someone with that password can start a team. People you send an invite link to can still join it. Without Docker,
-set the same environment variable before `npm start`.
+    POTLUCK_OWNER_KEY=a-long-password-only-you-know npx -y github:aa123480/potluck serve
+
+Add `--public` for a temporary public address, as above. Teams are then kept in `~/.potluck/server-data`.
 
 Update with `git pull && docker compose up -d --build`. Teams are kept in the `potluck_data` volume, which
 `docker compose down -v` deletes.
