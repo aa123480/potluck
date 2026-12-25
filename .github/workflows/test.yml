@@ -4,12 +4,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   test:
+    # Private repos have limited free minutes, and GitHub reports a failure once they run out. Public ones run free.
+    if: ${{ !github.event.repository.private }}
     strategy:
       fail-fast: false
       matrix:
