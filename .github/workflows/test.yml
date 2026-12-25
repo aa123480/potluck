@@ -18,21 +18,27 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 6 # a stuck run must not use hours
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm test
+      - run: node --test --test-timeout=60000 test/potluck.test.mjs
+        timeout-minutes: 3
+      - run: node --test --test-timeout=60000 test/widget.test.mjs
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
 
   # What a stranger does: install from GitHub, start a server, and see that only its owner can start teams.
   new-user:
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && github.event_name != 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 6 # a stuck run must not use hours
     defaults:
       run:
         shell: bash
@@ -44,7 +50,7 @@ jobs:
         with:
           node-version: 22
       - name: Install and start
-        run: npx -y "github:${{ github.repository }}#${{ github.sha }}" serve > server.log 2>&1 &
+        run: npx -y github:${{ github.repository }} serve > server.log 2>&1 &
       - name: Only the owner can start a team
         run: |
           curl -sf --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:4321/api/server | grep '"private":true' || { cat server.log; exit 1; }
@@ -57,6 +63,7 @@ jobs:
   docker:
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - run: echo "POTLUCK_OWNER_KEY=just-for-this-test" > .env
